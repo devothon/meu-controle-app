@@ -1,0 +1,151 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root,
+[data-theme='azul'] {
+  --bg-page: #f8fafc;
+  --bg-card: #ffffff;
+  --bg-subtle: #f1f5f9;
+  --bg-elevated: #f8fafc;
+  --border-card: #e2e8f0;
+  --border-subtle: #f1f5f9;
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-fg: #ffffff;
+  --accent-soft: #eff6ff;
+  --accent-soft-text: #1d4ed8;
+
+  --hero-from: #2563eb;
+  --hero-to: #1e40af;
+  --hero-text: #ffffff;
+  --hero-muted: rgba(255, 255, 255, 0.86);
+  --hero-track: rgba(255, 255, 255, 0.22);
+  --hero-bar: #ffffff;
+
+  --chart-limit-bar: #cbd5e1;
+  --chart-grid: #f1f5f9;
+}
+
+[data-theme='roxo'] {
+  --bg-page: #faf7ff;
+  --bg-card: #ffffff;
+  --bg-subtle: #f5f0ff;
+  --bg-elevated: #fcfaff;
+  --border-card: #e9d5ff;
+  --border-subtle: #f3e8ff;
+  --text-primary: #1e1b4b;
+  --text-secondary: #3b3363;
+  --text-muted: #6b638f;
+
+  --accent: #7c3aed;
+  --accent-hover: #6d28d9;
+  --accent-fg: #ffffff;
+  --accent-soft: #f3e8ff;
+  --accent-soft-text: #6d28d9;
+
+  --hero-from: #7c3aed;
+  --hero-to: #4c1d95;
+  --hero-text: #ffffff;
+  --hero-muted: rgba(255, 255, 255, 0.86);
+  --hero-track: rgba(255, 255, 255, 0.22);
+  --hero-bar: #ffffff;
+
+  --chart-limit-bar: #ddd6fe;
+  --chart-grid: #f5f3ff;
+}
+
+[data-theme='rosa'] {
+  --bg-page: #fff8fc;
+  --bg-card: #ffffff;
+  --bg-subtle: #fdf0f7;
+  --bg-elevated: #fffbfe;
+  --border-card: #fbcfe8;
+  --border-subtle: #fce7f3;
+  --text-primary: #2e1022;
+  --text-secondary: #5c2b47;
+  --text-muted: #8c5875;
+
+  --accent: #f261ac;
+  --accent-hover: #e04898;
+  --accent-fg: #ffffff;
+  --accent-soft: #fdecf5;
+  --accent-soft-text: #c83784;
+
+  --hero-from: #f261ac;
+  --hero-to: #c83784;
+  --hero-text: #ffffff;
+  --hero-muted: rgba(255, 255, 255, 0.9);
+  --hero-track: rgba(255, 255, 255, 0.25);
+  --hero-bar: #ffffff;
+
+  --chart-limit-bar: #fbcfe8;
+  --chart-grid: #fdf2f8;
+}
+
+[data-theme='pb'] {
+  --bg-page: #0a0a0a;
+  --bg-card: #171717;
+  --bg-subtle: #202020;
+  --bg-elevated: #1c1c1c;
+  --border-card: #262626;
+  --border-subtle: #242424;
+  --text-primary: #ffffff;
+  --text-secondary: #d4d4d8;
+  --text-muted: #a1a1aa;
+
+  --accent: #ffffff;
+  --accent-hover: #e5e5e5;
+  --accent-fg: #0a0a0a;
+  --accent-soft: #262626;
+  --accent-soft-text: #ffffff;
+
+  --hero-from: #1f1f1f;
+  --hero-to: #0a0a0a;
+  --hero-text: #ffffff;
+  --hero-muted: rgba(255, 255, 255, 0.8);
+  --hero-track: rgba(255, 255, 255, 0.18);
+  --hero-bar: #ffffff;
+
+  --chart-limit-bar: #404040;
+  --chart-grid: #262626;
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    background-color: var(--bg-page);
+    color: var(--text-primary);
+    transition: background-color 0.25s ease, color 0.2s ease;
+  }
+  /* Evita zoom automático do Safari no iPhone ao tocar em inputs */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+.hero-themed {
+  background-image: linear-gradient(135deg, var(--hero-from), var(--hero-to));
+  color: var(--hero-text);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Native date picker icon contrast in dark P&B mode */
+[data-theme='pb'] input[type='date'] {
+  color-scheme: dark;
+}
