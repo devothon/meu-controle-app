@@ -30,7 +30,22 @@ const WEEKDAY_NAMES = [
   'Sábado',
 ];
 
-export function formatCurrency(value: number): string {
+export const MASKED_CURRENCY = 'R$ ••••';
+
+/** Gera UUID v4 nativo (com fallback compatível caso acessado via HTTP LAN sem HTTPS) */
+export function generateUUID(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+export function formatCurrency(value: number, privacyMode = false): string {
+  if (privacyMode) return MASKED_CURRENCY;
   return brlFormatter.format(Number.isFinite(value) ? value : 0);
 }
 
@@ -44,6 +59,17 @@ export function getTodayISO(): string {
 
 export function getCurrentMonthKey(): string {
   return getTodayISO().slice(0, 7);
+}
+
+export function getDaysInMonth(monthKey: string): number {
+  const [y, m] = monthKey.split('-').map(Number);
+  return new Date(y, m, 0).getDate();
+}
+
+export function buildDateForMonthDay(monthKey: string, dayOfMonth: number): string {
+  const maxDay = getDaysInMonth(monthKey);
+  const safeDay = Math.min(Math.max(1, Math.round(dayOfMonth)), maxDay);
+  return `${monthKey}-${String(safeDay).padStart(2, '0')}`;
 }
 
 export function formatDateBR(isoDate: string): string {

@@ -1,6 +1,5 @@
 import {
   AlertCircle,
-  AlertTriangle,
   Check,
   CheckSquare,
   ChevronDown,
@@ -15,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useMemo, useRef, useState } from 'react';
-import { CATEGORIES, PAYMENT_METHODS } from '../data/initialData';
+import { NewExpenseInput } from '../hooks/useFinanceStore';
 import { extractMerchantKey } from '../services/categorizer';
 import {
   parseBankStatementFile,
@@ -28,8 +27,8 @@ import {
   Expense,
   PaymentMethod,
 } from '../types';
-import { formatCurrency, formatDateBR } from '../utils/format';
-import { CategoryIcon } from './CategoryIcon';
+import { formatCurrency } from '../utils/format';
+import { ImportReviewRow } from './import/ImportReviewRow';
 
 interface ImportStatementModalProps {
   isOpen: boolean;
@@ -37,10 +36,11 @@ interface ImportStatementModalProps {
   categoryRules: CategoryRulesMap;
   ignoredRules: string[];
   referenceYear: number;
+  privacyMode?: boolean;
   onClose: () => void;
   onAddIgnoredRule: (merchantKey: string) => void;
   onConfirmImport: (
-    items: Array<Omit<Expense, 'id'>>,
+    items: NewExpenseInput[],
     learnedRules: CategoryRulesMap,
     newIgnoredRules: string[]
   ) => void;
@@ -52,37 +52,13 @@ const CONFIDENCE_ORDER: Record<ConfidenceLevel, number> = {
   high: 2,
 };
 
-function ConfidenceBadge({ confidence }: { confidence: ConfidenceLevel }) {
-  if (confidence === 'low') {
-    return (
-      <span className="inline-flex items-center gap-1 text-[11px] font-extrabold bg-amber-500/15 text-amber-500 border border-amber-500/30 px-2 py-0.5 rounded-full">
-        <AlertTriangle className="w-3 h-3" />
-        Revisar
-      </span>
-    );
-  }
-  if (confidence === 'learned') {
-    return (
-      <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 px-2 py-0.5 rounded-full">
-        <Sparkles className="w-3 h-3" />
-        Aprendido
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-subtle text-ink-muted px-2 py-0.5 rounded-full">
-      <Check className="w-3 h-3" />
-      Automático
-    </span>
-  );
-}
-
 export function ImportStatementModal({
   isOpen,
   existingExpenses,
   categoryRules,
   ignoredRules,
   referenceYear,
+  privacyMode = false,
   onClose,
   onAddIgnoredRule,
   onConfirmImport,
@@ -99,7 +75,6 @@ export function ImportStatementModal({
   const [showIgnoredAccordion, setShowIgnoredAccordion] = useState(false);
   const [hasParsedFile, setHasParsedFile] = useState(false);
 
-  // Separa itens principais (ordenando confidence === 'low' no topo!) e itens auto-ignorados
   const activeItems = useMemo(() => {
     return items
       .filter((it) => !it.autoIgnored)
@@ -250,7 +225,7 @@ export function ImportStatementModal({
 
   const handleConfirm = () => {
     if (selectedItems.length === 0) return;
-    const toImport: Array<Omit<Expense, 'id'>> = selectedItems.map((it) => ({
+    const toImport: NewExpenseInput[] = selectedItems.map((it) => ({
       date: it.date,
       description: it.description.trim() || it.rawDescription,
       amount: it.amount,
@@ -265,110 +240,6 @@ export function ImportStatementModal({
 
   const learnedCount = Object.keys(learnedRules).length;
 
-  const renderItemRow = (item: ParsedStatementItem, isFromIgnoredList = false) => (
-    <div
-      key={item.tempId}
-      className={`rounded-2xl border p-3.5 space-y-2.5 transition ${
-        item.selected
-          ? item.confidence === 'low' && !isFromIgnoredList
-            ? 'bg-card border-amber-500/40 shadow-sm'
-            : 'bg-card border-line shadow-sm'
-          : 'bg-subtle/40 border-line-subtle opacity-70'
-      }`}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 flex-wrap">
-          <button
-            type="button"
-            onClick={() => toggleItem(item.tempId)}
-            className="inline-flex items-center gap-2 text-xs font-bold text-ink-secondary"
-          >
-            {item.selected ? (
-              <CheckSquare className="w-4 h-4 text-accent-soft-ink shrink-0" />
-            ) : (
-              <Square className="w-4 h-4 text-ink-muted shrink-0" />
-            )}
-            <span>{formatDateBR(item.date)}</span>
-          </button>
-
-          {!isFromIgnoredList ? (
-            <ConfidenceBadge confidence={item.confidence} />
-          ) : (
-            <span className="text-[11px] font-semibold bg-subtle text-ink-muted px-2 py-0.5 rounded-full">
-              {item.ignoreReason || 'Movimentação ignorada'}
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          {!isFromIgnoredList && (
-            <button
-              type="button"
-              onClick={() => handleIgnoreAlways(item)}
-              className="inline-flex items-center gap-1 text-[11px] font-bold text-ink-muted hover:text-rose-500 px-2 py-1 rounded-lg hover:bg-rose-500/10 transition"
-              title={`Ignorar sempre "${item.merchantKey}" nas próximas importações`}
-            >
-              <EyeOff className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Ignorar sempre</span>
-            </button>
-          )}
-
-          <span className="text-sm sm:text-base font-extrabold text-ink">
-            {formatCurrency(item.amount)}
-          </span>
-        </div>
-      </div>
-
-      {/* Descrição editável */}
-      <input
-        type="text"
-        value={item.description}
-        onChange={(e) => updateDescription(item.tempId, e.target.value)}
-        className="w-full rounded-xl bg-subtle border border-line px-3 py-2 text-base font-semibold text-ink focus:outline-none focus:border-accent focus:bg-card transition"
-        aria-label="Descrição do lançamento"
-      />
-
-      {/* Seletores rápidos de Categoria e Meio */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {CATEGORIES.map((cat) => {
-            const active = item.category === cat.key;
-            return (
-              <button
-                key={cat.key}
-                type="button"
-                onClick={() => updateCategoryAndLearn(item, cat.key)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold border transition ${
-                  active
-                    ? 'border-accent bg-accent-soft text-accent-soft-ink'
-                    : 'border-line bg-subtle text-ink-muted hover:text-ink'
-                }`}
-              >
-                <CategoryIcon category={cat.key} className="w-3.5 h-3.5" />
-                {cat.shortLabel}
-              </button>
-            );
-          })}
-        </div>
-
-        <select
-          value={item.paymentMethod}
-          onChange={(e) =>
-            updatePaymentMethod(item.tempId, e.target.value as PaymentMethod)
-          }
-          aria-label="Forma de pagamento"
-          className="rounded-xl bg-subtle border border-line px-2.5 py-1 text-base sm:text-xs font-bold text-ink focus:outline-none focus:border-accent"
-        >
-          {PAYMENT_METHODS.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
-      </div>
-    </div>
-  );
-
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-sm p-0 sm:p-4"
@@ -378,7 +249,6 @@ export function ImportStatementModal({
         className="w-full sm:max-w-2xl bg-card rounded-t-3xl sm:rounded-3xl shadow-2xl border border-line flex flex-col max-h-[92vh] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Cabeçalho */}
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-line">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
@@ -404,7 +274,6 @@ export function ImportStatementModal({
           </button>
         </div>
 
-        {/* Corpo */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           <input
             ref={fileInputRef}
@@ -465,7 +334,6 @@ export function ImportStatementModal({
             </div>
           ) : (
             <div className="space-y-3.5">
-              {/* Resumo da leitura */}
               <div className="flex flex-wrap items-center justify-between gap-2 bg-elevated border border-line rounded-2xl px-4 py-3">
                 <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
                   <span className="font-extrabold bg-accent-soft text-accent-soft-ink px-2.5 py-0.5 rounded-lg">
@@ -549,17 +417,29 @@ export function ImportStatementModal({
                         </button>
                         <span>
                           Total selecionado:{' '}
-                          <strong className="text-ink">{formatCurrency(selectedTotal)}</strong>
+                          <strong className="text-ink">
+                            {formatCurrency(selectedTotal, privacyMode)}
+                          </strong>
                         </span>
                       </div>
 
                       <div className="space-y-2.5">
-                        {activeItems.map((item) => renderItemRow(item, false))}
+                        {activeItems.map((item) => (
+                          <ImportReviewRow
+                            key={item.tempId}
+                            item={item}
+                            privacyMode={privacyMode}
+                            onToggleSelect={toggleItem}
+                            onChangeDescription={updateDescription}
+                            onChangeCategory={updateCategoryAndLearn}
+                            onChangePaymentMethod={updatePaymentMethod}
+                            onIgnoreAlways={handleIgnoreAlways}
+                          />
+                        ))}
                       </div>
                     </>
                   )}
 
-                  {/* Seção recolhida (Accordion) de Movimentações Ignoradas Automaticamente */}
                   {ignoredItems.length > 0 && (
                     <div className="rounded-2xl border border-line bg-elevated overflow-hidden mt-3">
                       <button
@@ -589,7 +469,19 @@ export function ImportStatementModal({
                             Estes itens vieram desmarcados para não inflar seus gastos. Se quiser
                             incluir algum, basta marcar a caixinha dele:
                           </p>
-                          {ignoredItems.map((item) => renderItemRow(item, true))}
+                          {ignoredItems.map((item) => (
+                            <ImportReviewRow
+                              key={item.tempId}
+                              item={item}
+                              isFromIgnoredList
+                              privacyMode={privacyMode}
+                              onToggleSelect={toggleItem}
+                              onChangeDescription={updateDescription}
+                              onChangeCategory={updateCategoryAndLearn}
+                              onChangePaymentMethod={updatePaymentMethod}
+                              onIgnoreAlways={handleIgnoreAlways}
+                            />
+                          ))}
                         </div>
                       )}
                     </div>
@@ -600,7 +492,6 @@ export function ImportStatementModal({
           )}
         </div>
 
-        {/* Rodapé de confirmação */}
         {hasParsedFile && items.length > 0 && (
           <div className="px-5 py-4 border-t border-line bg-card">
             <button
@@ -619,3 +510,5 @@ export function ImportStatementModal({
     </div>
   );
 }
+
+export default ImportStatementModal;

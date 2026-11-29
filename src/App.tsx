@@ -1,4 +1,6 @@
 import {
+  Eye,
+  EyeOff,
   Home,
   ListOrdered,
   PiggyBank,
@@ -8,21 +10,52 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
-import { AjustesView } from './components/AjustesView';
+import { lazy, Suspense, useRef, useState } from 'react';
+import { ActionToast, ToastState } from './components/ActionToast';
 import { DashboardView } from './components/DashboardView';
 import { ExpenseModal } from './components/ExpenseModal';
 import { ExtratoView } from './components/ExtratoView';
-import { InvestimentosView } from './components/InvestimentosView';
+import { MigrationPromptModal } from './components/MigrationPromptModal';
+import { SyncStatusBadge } from './components/SyncStatusBadge';
 import { ThemeQuickPicker } from './components/ThemeQuickPicker';
-import { useFinanceStore } from './hooks/useFinanceStore';
+import { NewExpenseInput, useFinanceStore } from './hooks/useFinanceStore';
 import { CategoryRulesMap, Expense, TabKey } from './types';
+
+const InvestimentosView = lazy(() => import('./components/InvestimentosView'));
+const AjustesView = lazy(() => import('./components/AjustesView'));
+const AuthModal = lazy(() => import('./components/AuthModal'));
+
+function ViewSkeleton() {
+  return (
+    <div className="space-y-4 animate-pulse" aria-busy="true" aria-label="Carregando">
+      <div className="h-11 w-52 rounded-2xl bg-card border border-line" />
+      <div className="h-44 rounded-3xl bg-card border border-line" />
+      <div className="grid grid-cols-3 gap-3">
+        <div className="h-24 rounded-2xl bg-card border border-line" />
+        <div className="h-24 rounded-2xl bg-card border border-line" />
+        <div className="h-24 rounded-2xl bg-card border border-line" />
+      </div>
+      <div className="h-56 rounded-3xl bg-card border border-line" />
+    </div>
+  );
+}
 
 export function App() {
   const {
     data,
+    isLoaded,
+    user,
+    syncState,
+    syncNow,
+    signOutAccount,
+    migrationPrompt,
+    isProcessingMigration,
+    confirmMergeLocalToCloud,
+    useOnlyCloudAccount,
     theme,
     setTheme,
+    privacyMode,
+    togglePrivacyMode,
     rates,
     isRefreshingRates,
     refreshRatesNow,
@@ -30,24 +63,34 @@ export function App() {
     selectedMonth,
     setSelectedMonth,
     currentPlan,
+    monthlyPlans,
     monthExpenses,
     allExpenses,
+    monthExtraIncomes,
+    recurringExpenses,
+    pendingRecurringForMonth,
     categoryRules,
     ignoredRules,
     monthInvestments,
     allInvestments,
     addExpense,
-    importExpensesBatch,
-    removeCategoryRule,
-    addIgnoredRule,
-    removeIgnoredRule,
     updateExpense,
     markExpenseAsPaid,
     deleteExpense,
+    importExpensesBatch,
+    addExtraIncome,
+    deleteExtraIncome,
+    addRecurringExpense,
+    toggleRecurringActive,
+    deleteRecurringExpense,
+    launchRecurringForSelectedMonth,
     addInvestment,
     updateInvestment,
     deleteInvestment,
-    savePlanForMonth,
+    savePlan,
+    removeCategoryRule,
+    addIgnoredRule,
+    removeIgnoredRule,
     clearDemoData,
     dismissDemoBanner,
     exportBackup,
@@ -56,14 +99,31 @@ export function App() {
 
   const [activeTab, setActiveTab] = useState<TabKey>('inicio');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  const showNotification = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => {
-      setToast((prev) => (prev === msg ? null : prev));
-    }, 3500);
+  const showNotification = (message: string, onUndo?: () => void) => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    const id = Date.now();
+    setToast({ id, message, onUndo });
+    toastTimerRef.current = window.setTimeout(
+      () => {
+        setToast((prev) => (prev?.id === id ? null : prev));
+      },
+      onUndo ? 5000 : 3500
+    );
+  };
+
+  const handleSyncBadgeClick = () => {
+    if (user) {
+      void syncNow().then((res) => showNotification(res.message));
+    } else {
+      setIsAuthModalOpen(true);
+    }
   };
 
   const handleOpenNew = () => {
@@ -76,20 +136,40 @@ export function App() {
     setIsModalOpen(true);
   };
 
-  const handleSaveExpense = (input: Omit<Expense, 'id'>, existingId?: string) => {
-    if (existingId) {
-      updateExpense({ ...input, id: existingId });
+  const handleSaveExpense = async (
+    input: NewExpenseInput,
+    existingId?: string,
+    newBlob?: Blob
+  ) => {
+    if (existingId && editingExpense) {
+      await updateExpense(
+        {
+          ...editingExpense,
+          ...input,
+          id: existingId,
+        },
+        newBlob
+      );
       showNotification('Gasto atualizado!');
     } else {
-      addExpense(input);
+      await addExpense(input, newBlob);
       showNotification(
         input.status === 'pendente' ? 'Conta a pagar anotada!' : 'Gasto salvo com sucesso!'
       );
     }
   };
 
+  const handleLaunchRecurring = () => {
+    const count = launchRecurringForSelectedMonth();
+    if (count > 0) {
+      showNotification(
+        `${count} ${count === 1 ? 'conta fixa lançada' : 'contas fixas lançadas'} como A pagar!`
+      );
+    }
+  };
+
   const handleImportBatch = (
-    items: Array<Omit<Expense, 'id'>>,
+    items: NewExpenseInput[],
     learnedRules: CategoryRulesMap,
     newIgnoredRules: string[]
   ) => {
@@ -128,6 +208,16 @@ export function App() {
                 <span className="text-xs text-ink-muted">Simples e sem estresse</span>
               </div>
             </div>
+
+            <button
+              type="button"
+              onClick={togglePrivacyMode}
+              className="p-2 rounded-xl bg-subtle text-ink-secondary hover:text-ink transition"
+              title={privacyMode ? 'Mostrar valores' : 'Modo Privacidade (ocultar valores)'}
+              aria-label={privacyMode ? 'Mostrar valores' : 'Ocultar valores'}
+            >
+              {privacyMode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
           </div>
 
           <button
@@ -167,9 +257,10 @@ export function App() {
             <span className="text-xs font-bold text-ink-muted">Tema</span>
             <ThemeQuickPicker theme={theme} onChangeTheme={setTheme} />
           </div>
-          <div className="rounded-2xl bg-subtle border border-line p-3.5 text-xs text-ink-muted">
-            <p className="font-bold text-ink-secondary mb-0.5">Tudo no seu aparelho</p>
-            Extratos, comprovantes e investimentos ficam salvos com privacidade.
+
+          {/* Indicador Visual de Sincronização na Sidebar */}
+          <div className="pt-1">
+            <SyncStatusBadge syncState={syncState} onClick={handleSyncBadgeClick} />
           </div>
         </div>
       </aside>
@@ -177,126 +268,197 @@ export function App() {
       {/* Cabeçalho Mobile Compacto */}
       <header className="md:hidden sticky top-0 z-30 bg-page/90 backdrop-blur-md border-b border-line pt-safe">
         <div className="px-4 py-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-accent text-accent-fg flex items-center justify-center shadow-sm">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-accent text-accent-fg flex items-center justify-center shadow-sm shrink-0">
               <Wallet className="w-4 h-4" />
             </div>
-            <span className="text-base font-extrabold tracking-tight text-ink">Meus Gastos</span>
+            <span className="text-sm sm:text-base font-extrabold tracking-tight text-ink truncate">
+              Meus Gastos
+            </span>
           </div>
 
-          <ThemeQuickPicker theme={theme} onChangeTheme={setTheme} />
+          <div className="flex items-center gap-1.5 shrink-0">
+            <SyncStatusBadge
+              syncState={syncState}
+              compact
+              onClick={handleSyncBadgeClick}
+            />
+            <button
+              type="button"
+              onClick={togglePrivacyMode}
+              className="p-2 rounded-xl bg-card border border-line text-ink-secondary hover:text-ink shadow-sm transition"
+              title={privacyMode ? 'Mostrar valores' : 'Ocultar valores'}
+              aria-label={privacyMode ? 'Mostrar valores' : 'Ocultar valores'}
+            >
+              {privacyMode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+            <ThemeQuickPicker theme={theme} onChangeTheme={setTheme} />
+          </div>
         </div>
       </header>
 
       {/* Conteúdo Principal */}
       <main className="flex-1 md:pl-[272px] pb-28 md:pb-14 min-w-0">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-4 sm:pt-6 space-y-4">
-          {data.isDemoData && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-accent-soft border border-line px-4 py-2.5 text-xs sm:text-sm text-ink">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-accent-soft-ink shrink-0" />
-                <span>
-                  Você está vendo <strong>dados de exemplo</strong> (incluindo conta a pagar e
-                  rendimento do CDI).
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    clearDemoData();
-                    showNotification('Exemplos limpos! Pronto para usar de verdade.');
+          {!isLoaded ? (
+            <ViewSkeleton />
+          ) : (
+            <>
+              {data.isDemoData && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-accent-soft border border-line px-4 py-2.5 text-xs sm:text-sm text-ink">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-accent-soft-ink shrink-0" />
+                    <span>
+                      Você está vendo <strong>dados de exemplo</strong> (com orçamento diário,
+                      contas fixas e CDI).
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearDemoData();
+                        showNotification('Exemplos limpos! Pronto para usar de verdade.');
+                      }}
+                      className="font-bold bg-card text-ink hover:opacity-90 border border-line px-3 py-1.5 rounded-xl transition text-xs"
+                    >
+                      Limpar dados de exemplo e começar do zero
+                    </button>
+                    <button
+                      type="button"
+                      onClick={dismissDemoBanner}
+                      className="p-1 text-ink-muted hover:text-ink"
+                      aria-label="Ocultar aviso"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {activeTab === 'inicio' && (
+                <DashboardView
+                  theme={theme}
+                  onChangeTheme={setTheme}
+                  privacyMode={privacyMode}
+                  onTogglePrivacy={togglePrivacyMode}
+                  selectedMonth={selectedMonth}
+                  onChangeMonth={setSelectedMonth}
+                  plan={currentPlan}
+                  expenses={monthExpenses}
+                  allExpenses={allExpenses}
+                  monthExtraIncomes={monthExtraIncomes}
+                  monthInvestments={monthInvestments}
+                  pendingRecurring={pendingRecurringForMonth}
+                  onLaunchRecurring={handleLaunchRecurring}
+                  onAddExtraIncome={(input) => {
+                    addExtraIncome(input);
+                    showNotification('Renda extra somada ao mês!');
                   }}
-                  className="font-bold bg-card text-ink hover:opacity-90 border border-line px-3 py-1.5 rounded-xl transition text-xs"
-                >
-                  Limpar dados de exemplo e começar do zero
-                </button>
-                <button
-                  type="button"
-                  onClick={dismissDemoBanner}
-                  className="p-1 text-ink-muted hover:text-ink"
-                  aria-label="Ocultar aviso"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          )}
+                  onDeleteExtraIncome={(id) => {
+                    const undo = deleteExtraIncome(id);
+                    showNotification('Renda extra removida.', undo);
+                  }}
+                  onOpenNewExpense={handleOpenNew}
+                  onGoToInvestments={() => setActiveTab('investimentos')}
+                />
+              )}
 
-          {activeTab === 'inicio' && (
-            <DashboardView
-              theme={theme}
-              onChangeTheme={setTheme}
-              selectedMonth={selectedMonth}
-              onChangeMonth={setSelectedMonth}
-              plan={currentPlan}
-              expenses={monthExpenses}
-              monthInvestments={monthInvestments}
-              onOpenNewExpense={handleOpenNew}
-              onGoToInvestments={() => setActiveTab('investimentos')}
-            />
-          )}
+              {activeTab === 'extrato' && (
+                <ExtratoView
+                  selectedMonth={selectedMonth}
+                  onChangeMonth={setSelectedMonth}
+                  privacyMode={privacyMode}
+                  expenses={monthExpenses}
+                  allExpenses={allExpenses}
+                  monthExtraIncomes={monthExtraIncomes}
+                  pendingRecurring={pendingRecurringForMonth}
+                  categoryRules={categoryRules}
+                  ignoredRules={ignoredRules}
+                  onLaunchRecurring={handleLaunchRecurring}
+                  onAddExtraIncome={(input) => {
+                    addExtraIncome(input);
+                    showNotification('Renda extra somada ao mês!');
+                  }}
+                  onDeleteExtraIncome={(id) => {
+                    const undo = deleteExtraIncome(id);
+                    showNotification('Renda extra removida.', undo);
+                  }}
+                  onAddIgnoredRule={(key) => {
+                    addIgnoredRule(key);
+                    showNotification(`"${key}" será ignorado nas próximas importações.`);
+                  }}
+                  onEditExpense={handleOpenEdit}
+                  onMarkAsPaid={(id) => {
+                    const undo = markExpenseAsPaid(id);
+                    showNotification('Conta marcada como paga!', undo);
+                  }}
+                  onDeleteExpense={(id) => {
+                    const undo = deleteExpense(id);
+                    showNotification('Gasto removido.', undo);
+                  }}
+                  onOpenNewExpense={handleOpenNew}
+                  onImportBatch={handleImportBatch}
+                />
+              )}
 
-          {activeTab === 'extrato' && (
-            <ExtratoView
-              selectedMonth={selectedMonth}
-              onChangeMonth={setSelectedMonth}
-              expenses={monthExpenses}
-              allExpenses={allExpenses}
-              categoryRules={categoryRules}
-              ignoredRules={ignoredRules}
-              onAddIgnoredRule={(key) => {
-                addIgnoredRule(key);
-                showNotification(`"${key}" será ignorado nas próximas importações.`);
-              }}
-              onEditExpense={handleOpenEdit}
-              onMarkAsPaid={(id) => {
-                markExpenseAsPaid(id);
-                showNotification('Conta marcada como paga!');
-              }}
-              onDeleteExpense={(id) => {
-                deleteExpense(id);
-                showNotification('Gasto removido.');
-              }}
-              onOpenNewExpense={handleOpenNew}
-              onImportBatch={handleImportBatch}
-            />
-          )}
+              {activeTab === 'investimentos' && (
+                <Suspense fallback={<ViewSkeleton />}>
+                  <InvestimentosView
+                    theme={theme}
+                    privacyMode={privacyMode}
+                    rates={rates}
+                    isRefreshingRates={isRefreshingRates}
+                    onRefreshRates={refreshRatesNow}
+                    onSetManualRates={setManualRates}
+                    selectedMonth={selectedMonth}
+                    onChangeMonth={setSelectedMonth}
+                    investmentGoal={currentPlan.investmentGoal}
+                    monthInvestments={monthInvestments}
+                    allInvestments={allInvestments}
+                    onAddInvestment={addInvestment}
+                    onUpdateInvestment={updateInvestment}
+                    onDeleteInvestment={(id) => {
+                      const undo = deleteInvestment(id);
+                      showNotification('Aporte removido.', undo);
+                    }}
+                    onNotify={(msg) => showNotification(msg)}
+                  />
+                </Suspense>
+              )}
 
-          {activeTab === 'investimentos' && (
-            <InvestimentosView
-              theme={theme}
-              rates={rates}
-              isRefreshingRates={isRefreshingRates}
-              onRefreshRates={refreshRatesNow}
-              onSetManualRates={setManualRates}
-              selectedMonth={selectedMonth}
-              onChangeMonth={setSelectedMonth}
-              investmentGoal={currentPlan.investmentGoal}
-              monthInvestments={monthInvestments}
-              allInvestments={allInvestments}
-              onAddInvestment={addInvestment}
-              onUpdateInvestment={updateInvestment}
-              onDeleteInvestment={deleteInvestment}
-              onNotify={showNotification}
-            />
-          )}
-
-          {activeTab === 'ajustes' && (
-            <AjustesView
-              theme={theme}
-              onChangeTheme={setTheme}
-              plan={currentPlan}
-              onUpdatePlan={savePlanForMonth}
-              categoryRules={categoryRules}
-              ignoredRules={ignoredRules}
-              onRemoveCategoryRule={removeCategoryRule}
-              onRemoveIgnoredRule={removeIgnoredRule}
-              onExportBackup={exportBackup}
-              onImportBackup={importBackup}
-              onResetAll={clearDemoData}
-              onNotify={showNotification}
-            />
+              {activeTab === 'ajustes' && (
+                <Suspense fallback={<ViewSkeleton />}>
+                  <AjustesView
+                    theme={theme}
+                    onChangeTheme={setTheme}
+                    privacyMode={privacyMode}
+                    userEmail={user?.email ?? null}
+                    syncState={syncState}
+                    onOpenAuthModal={() => setIsAuthModalOpen(true)}
+                    onSyncNow={syncNow}
+                    onSignOut={signOutAccount}
+                    selectedMonth={selectedMonth}
+                    onChangeMonth={setSelectedMonth}
+                    plan={currentPlan}
+                    hasCustomMonthPlan={Boolean(monthlyPlans[selectedMonth])}
+                    onSavePlan={savePlan}
+                    recurringExpenses={recurringExpenses}
+                    onAddRecurring={addRecurringExpense}
+                    onToggleRecurring={toggleRecurringActive}
+                    onDeleteRecurring={deleteRecurringExpense}
+                    categoryRules={categoryRules}
+                    ignoredRules={ignoredRules}
+                    onRemoveCategoryRule={removeCategoryRule}
+                    onRemoveIgnoredRule={removeIgnoredRule}
+                    onExportBackup={exportBackup}
+                    onImportBackup={importBackup}
+                    onResetAll={clearDemoData}
+                    onNotify={(msg) => showNotification(msg)}
+                  />
+                </Suspense>
+              )}
+            </>
           )}
         </div>
       </main>
@@ -334,20 +496,45 @@ export function App() {
         </div>
       </nav>
 
-      {/* Modal / Gaveta de Novo ou Editar Gasto */}
+      {/* Modal Novo / Editar Gasto */}
       <ExpenseModal
         isOpen={isModalOpen}
         editingExpense={editingExpense}
+        allExpenses={allExpenses}
         onClose={() => setIsModalOpen(false)}
         onSave={handleSaveExpense}
       />
 
-      {/* Toast de feedback */}
-      {toast && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-ink text-page text-xs sm:text-sm font-bold px-4 py-2.5 rounded-full shadow-lg">
-          {toast}
-        </div>
+      {/* Modal de Login / Criar Conta (Lazy) */}
+      {isAuthModalOpen && (
+        <Suspense fallback={null}>
+          <AuthModal
+            isOpen={isAuthModalOpen}
+            onClose={() => setIsAuthModalOpen(false)}
+            onAuthSuccess={(msg) => showNotification(msg)}
+          />
+        </Suspense>
       )}
+
+      {/* Diálogo Amigável de Migração no Primeiro Login */}
+      <MigrationPromptModal
+        isOpen={Boolean(migrationPrompt)}
+        localRecordsCount={migrationPrompt?.count ?? 0}
+        isProcessing={isProcessingMigration}
+        onConfirmMergeLocalToCloud={() => {
+          void confirmMergeLocalToCloud().then(() =>
+            showNotification('Seus lançamentos locais foram enviados para sua conta na nuvem!')
+          );
+        }}
+        onUseOnlyCloudAccount={() => {
+          void useOnlyCloudAccount().then(() =>
+            showNotification('Conta sincronizada a partir da nuvem!')
+          );
+        }}
+      />
+
+      {/* Toast com botão Desfazer (Undo) */}
+      <ActionToast toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );
 }

@@ -1,4 +1,12 @@
-import { AppData, CategoryKey, MonthPlan, PaymentMethod, ThemeKey, YieldType } from '../types';
+import {
+  AppData,
+  CategoryKey,
+  MonthPlan,
+  PaymentMethod,
+  ThemeKey,
+  YieldType,
+} from '../types';
+import { dataUrlToBlob } from '../utils/attachments';
 import { shiftMonth } from '../utils/format';
 
 export interface ThemeMeta {
@@ -181,7 +189,9 @@ export const DEFAULT_DEMO_PLAN: MonthPlan = {
   },
 };
 
-function createDemoReceiptDataUrl(monthKey: string): string {
+export const DEMO_RECEIPT_ATTACHMENT_ID = 'f47ac10b-58cc-4372-a567-0e02b2c3d479';
+
+export function createDemoReceiptBlob(monthKey: string): Blob {
   const [y, m] = monthKey.split('-');
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="520" height="680" viewBox="0 0 520 680">
     <rect width="520" height="680" fill="#F1F5F9"/>
@@ -199,24 +209,34 @@ function createDemoReceiptDataUrl(monthKey: string): string {
     <text x="72" y="418" font-family="sans-serif" font-size="13" fill="#64748B">Categoria</text>
     <text x="448" y="418" text-anchor="end" font-family="sans-serif" font-size="14" font-weight="600" fill="#0F172A">Contas Fixas</text>
     <text x="72" y="462" font-family="sans-serif" font-size="13" fill="#64748B">Forma prevista</text>
-    <text x="448" y="462" text-anchor="end" font-family="sans-serif" font-size="14" font-weight="600" fill="#0F172A">Pix / Débito</text>
+    <text x="448" y="462" text-anchor="end" font-family="sans-serif" font-size="14" font-weight="600" fill="#0F172A">Boleto</text>
     <text x="72" y="506" font-family="sans-serif" font-size="13" fill="#64748B">Código de referência</text>
     <text x="448" y="506" text-anchor="end" font-family="monospace" font-size="12" fill="#475569">FAT-8821-CTRL-2026</text>
     <rect x="68" y="552" width="384" height="58" rx="14" fill="#F8FAFC"/>
-    <text x="260" y="586" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#64748B">Conta anexada no seu aparelho (Meus Gastos)</text>
+    <text x="260" y="586" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#64748B">Armazenado em Blob separado no IndexedDB</text>
   </svg>`;
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  return dataUrlToBlob(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
 }
 
-export function createInitialDemoData(monthKey: string, initialTheme: ThemeKey = 'azul'): AppData {
-  const receiptUrl = createDemoReceiptDataUrl(monthKey);
-  const threeMonthsAgo = shiftMonth(monthKey, -3);
+export function createInitialDemoData(
+  monthKey: string,
+  initialTheme: ThemeKey = 'azul',
+  initialPrivacy = false
+): AppData {
+  const nowIso = new Date().toISOString();
+  const prevMonth = shiftMonth(monthKey, -1);
   const twoMonthsAgo = shiftMonth(monthKey, -2);
+  const threeMonthsAgo = shiftMonth(monthKey, -3);
+  const demoBlob = createDemoReceiptBlob(monthKey);
+
+  const recAluguelId = '11111111-1111-4111-8111-111111111101';
+  const recLuzId = '11111111-1111-4111-8111-111111111102';
 
   return {
-    version: 3,
+    version: 4,
     isDemoData: true,
     theme: initialTheme,
+    privacyMode: initialPrivacy,
     defaultPlan: {
       salary: DEFAULT_DEMO_PLAN.salary,
       investmentGoal: DEFAULT_DEMO_PLAN.investmentGoal,
@@ -231,84 +251,162 @@ export function createInitialDemoData(monthKey: string, initialTheme: ThemeKey =
     },
     expenses: [
       {
-        id: 'demo-1',
+        id: '22222222-2222-4222-8222-222222222201',
         date: `${monthKey}-05`,
         description: 'Aluguel / Moradia',
         amount: 550,
         category: 'fixas',
         paymentMethod: 'Pix',
         status: 'pago',
+        recurringId: recAluguelId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
       },
       {
-        id: 'demo-2',
+        id: '22222222-2222-4222-8222-222222222202',
         date: `${monthKey}-28`,
         description: 'Luz e Internet',
         amount: 130,
         category: 'fixas',
         paymentMethod: 'Boleto',
         status: 'pendente',
-        attachment: {
+        recurringId: recLuzId,
+        attachmentMeta: {
+          id: DEMO_RECEIPT_ATTACHMENT_ID,
           name: 'conta-luz-internet.svg',
           mimeType: 'image/svg+xml',
-          dataUrl: receiptUrl,
-          sizeBytes: receiptUrl.length,
+          sizeBytes: demoBlob.size,
         },
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
       },
       {
-        id: 'demo-3',
+        id: '22222222-2222-4222-8222-222222222203',
         date: `${monthKey}-14`,
         description: 'Supermercado da Semana',
         amount: 290,
         category: 'rotina',
         paymentMethod: 'Débito',
         status: 'pago',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
       },
       {
-        id: 'demo-4',
+        id: '22222222-2222-4222-8222-222222222204',
         date: `${monthKey}-19`,
         description: 'Transporte e Padaria',
         amount: 120,
         category: 'rotina',
         paymentMethod: 'Pix',
         status: 'pago',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
       },
       {
-        id: 'demo-5',
+        id: '22222222-2222-4222-8222-222222222205',
         date: `${monthKey}-22`,
         description: 'Cinema e Lanche',
         amount: 115,
         category: 'lazer',
         paymentMethod: 'Pix',
         status: 'pago',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
       },
       {
-        id: 'demo-6',
+        id: '22222222-2222-4222-8222-222222222206',
         date: `${monthKey}-25`,
         description: 'Passeio de Fim de Semana',
         amount: 65,
         category: 'lazer',
         paymentMethod: 'Dinheiro',
         status: 'pago',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      },
+      // Dois gastos no mês anterior para demonstrar o comparativo silencioso de ritmo
+      {
+        id: '22222222-2222-4222-8222-222222222207',
+        date: `${prevMonth}-05`,
+        description: 'Aluguel / Moradia',
+        amount: 550,
+        category: 'fixas',
+        paymentMethod: 'Pix',
+        status: 'pago',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      },
+      {
+        id: '22222222-2222-4222-8222-222222222208',
+        date: `${prevMonth}-15`,
+        description: 'Supermercado e Feira',
+        amount: 890,
+        category: 'rotina',
+        paymentMethod: 'Débito',
+        status: 'pago',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      },
+    ],
+    extraIncomes: [],
+    recurringExpenses: [
+      {
+        id: recAluguelId,
+        description: 'Aluguel / Moradia',
+        amount: 550,
+        category: 'fixas',
+        paymentMethod: 'Pix',
+        dayOfMonth: 5,
+        active: true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      },
+      {
+        id: recLuzId,
+        description: 'Luz e Internet',
+        amount: 130,
+        category: 'fixas',
+        paymentMethod: 'Boleto',
+        dayOfMonth: 28,
+        active: true,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
       },
     ],
     investments: [
       {
-        id: 'inv-demo-1',
+        id: '33333333-3333-4333-8333-333333333301',
         date: `${threeMonthsAgo}-10`,
         amount: 600,
         type: 'CDB',
         institutionOrGoal: 'CDB Itaú - Reserva de Emergência',
         yieldType: 'cdi',
         yieldPercent: 100,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
       },
       {
-        id: 'inv-demo-2',
+        id: '33333333-3333-4333-8333-333333333302',
         date: `${twoMonthsAgo}-12`,
         amount: 400,
         type: 'Caixinha / Cofrinho',
         institutionOrGoal: 'Caixinha Nubank - Objetivos',
         yieldType: 'cdi',
         yieldPercent: 100,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
       },
     ],
     categoryRules: {},

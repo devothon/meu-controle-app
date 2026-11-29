@@ -4,10 +4,13 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Cloud,
   Download,
   EyeOff,
+  LogOut,
   Palette,
   PiggyBank,
+  RefreshCw,
   RotateCcw,
   Sparkles,
   Trash2,
@@ -16,21 +19,49 @@ import {
 } from 'lucide-react';
 import React, { useRef, useState } from 'react';
 import { CATEGORIES, CATEGORY_MAP, THEMES } from '../data/initialData';
-import { CategoryKey, CategoryRulesMap, MonthPlan, ThemeKey } from '../types';
-import { formatCurrency } from '../utils/format';
+import { NewRecurringInput } from '../hooks/useFinanceStore';
+import { isCloudConfigured } from '../services/supabase';
+import {
+  CategoryKey,
+  CategoryRulesMap,
+  MonthPlan,
+  RecurringExpense,
+  ThemeKey,
+} from '../types';
+import { formatCurrency, formatMonthLabel } from '../utils/format';
+import { RecurringBillsSection } from './ajustes/RecurringBillsSection';
 import { CategoryIcon } from './CategoryIcon';
 import { CurrencyInput } from './CurrencyInput';
+import { MonthSelector } from './MonthSelector';
+import { CloudSyncState, SyncStatusBadge } from './SyncStatusBadge';
 
 interface AjustesViewProps {
   theme: ThemeKey;
   onChangeTheme: (theme: ThemeKey) => void;
+  privacyMode: boolean;
+  userEmail: string | null;
+  syncState: CloudSyncState;
+  onOpenAuthModal: () => void;
+  onSyncNow: () => Promise<{ ok: boolean; message: string }>;
+  onSignOut: () => Promise<void>;
+  selectedMonth: string;
+  onChangeMonth: (monthKey: string) => void;
   plan: MonthPlan;
-  onUpdatePlan: (plan: MonthPlan) => void;
+  hasCustomMonthPlan: boolean;
+  onSavePlan: (
+    targetMonth: string,
+    plan: MonthPlan,
+    mode: 'month_only' | 'set_default'
+  ) => void;
+  recurringExpenses: RecurringExpense[];
+  onAddRecurring: (input: NewRecurringInput) => void;
+  onToggleRecurring: (id: string) => void;
+  onDeleteRecurring: (id: string) => void;
   categoryRules: CategoryRulesMap;
   ignoredRules: string[];
   onRemoveCategoryRule: (key: string) => void;
   onRemoveIgnoredRule: (key: string) => void;
-  onExportBackup: () => void;
+  onExportBackup: () => Promise<void>;
   onImportBackup: (file: File) => Promise<{ ok: boolean; message: string }>;
   onResetAll: () => void;
   onNotify: (msg: string) => void;
@@ -39,8 +70,21 @@ interface AjustesViewProps {
 export function AjustesView({
   theme,
   onChangeTheme,
+  privacyMode,
+  userEmail,
+  syncState,
+  onOpenAuthModal,
+  onSyncNow,
+  onSignOut,
+  selectedMonth,
+  onChangeMonth,
   plan,
-  onUpdatePlan,
+  hasCustomMonthPlan,
+  onSavePlan,
+  recurringExpenses,
+  onAddRecurring,
+  onToggleRecurring,
+  onDeleteRecurring,
   categoryRules,
   ignoredRules,
   onRemoveCategoryRule,
@@ -51,8 +95,11 @@ export function AjustesView({
   onNotify,
 }: AjustesViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [saveScope, setSaveScope] = useState<'month_only' | 'set_default'>('set_default');
   const [confirmReset, setConfirmReset] = useState(false);
   const [showRulesSection, setShowRulesSection] = useState(false);
+
+  const monthLabel = formatMonthLabel(selectedMonth);
 
   const totalLimits =
     (plan.limits.fixas || 0) + (plan.limits.rotina || 0) + (plan.limits.lazer || 0);
@@ -68,8 +115,12 @@ export function AjustesView({
   const sortedIgnored = [...ignoredRules].sort((a, b) => a.localeCompare(b));
   const totalSavedRules = learnedRuleEntries.length + sortedIgnored.length;
 
+  const applyPlanUpdate = (nextPlan: MonthPlan) => {
+    onSavePlan(selectedMonth, nextPlan, saveScope);
+  };
+
   const handleLimitChange = (cat: CategoryKey, value: number) => {
-    onUpdatePlan({
+    applyPlanUpdate({
       ...plan,
       limits: {
         ...plan.limits,
@@ -93,7 +144,7 @@ export function AjustesView({
         <div>
           <h1 className="text-xl font-extrabold text-ink">Ajustes e Planejamento</h1>
           <p className="text-xs sm:text-sm text-ink-muted">
-            Deixe o app com a sua cara e combine os limites do seu mês
+            Personalize cores, planeje seu mês sem bagunçar os anteriores e gerencie contas fixas
           </p>
         </div>
         <span className="inline-flex items-center gap-1 text-xs font-bold text-accent-soft-ink bg-accent-soft border border-line px-3 py-1 rounded-full shrink-0">
@@ -101,6 +152,76 @@ export function AjustesView({
           Salvo na hora
         </span>
       </div>
+
+      {/* Conta e Sincronização em Nuvem (PC <-> iPhone) */}
+      <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
+              <Cloud className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-extrabold text-ink truncate">
+                Conta e Sincronização na Nuvem
+              </h2>
+              <p className="text-xs text-ink-muted truncate">
+                {userEmail
+                  ? `Conectado como ${userEmail}`
+                  : isCloudConfigured
+                    ? 'Entre na sua conta para sincronizar entre computador e celular'
+                    : 'Modo local ativo (veja SETUP_NUVEM.md para ligar o Supabase)'}
+              </p>
+            </div>
+          </div>
+
+          <SyncStatusBadge
+            syncState={syncState}
+            onClick={userEmail ? () => void onSyncNow().then((r) => onNotify(r.message)) : onOpenAuthModal}
+          />
+        </div>
+
+        {userEmail ? (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-line-subtle">
+            <button
+              type="button"
+              disabled={syncState === 'syncing'}
+              onClick={async () => {
+                const res = await onSyncNow();
+                onNotify(res.message);
+              }}
+              className="inline-flex items-center gap-2 bg-accent hover:bg-accent-hover disabled:opacity-50 text-accent-fg text-xs sm:text-sm font-bold px-4 py-2.5 rounded-2xl shadow-sm transition"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${syncState === 'syncing' ? 'animate-spin' : ''}`}
+              />
+              Sincronizar agora
+            </button>
+
+            <button
+              type="button"
+              onClick={async () => {
+                await onSignOut();
+                onNotify('Você saiu da conta. Dados da sessão local foram limpos.');
+              }}
+              className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-rose-500 hover:bg-rose-500/10 px-3.5 py-2.5 rounded-2xl transition"
+            >
+              <LogOut className="w-4 h-4" />
+              Sair da conta
+            </button>
+          </div>
+        ) : (
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={onOpenAuthModal}
+              className="inline-flex items-center gap-2 bg-accent hover:bg-accent-hover text-accent-fg text-xs sm:text-sm font-bold px-4 py-2.5 rounded-2xl shadow-sm transition"
+            >
+              <Cloud className="w-4 h-4" />
+              Entrar ou criar conta gratuita
+            </button>
+          </div>
+        )}
+      </section>
 
       {/* Escolha Visual do Tema de Cores */}
       <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm space-y-4">
@@ -132,7 +253,7 @@ export function AjustesView({
                     className="w-8 h-8 rounded-xl shadow-sm flex items-center justify-center"
                     style={{
                       background: isPB
-                        ? 'linear-gradient(135deg, #09090B 50%, #FAFAFA 50%)'
+                        ? 'linear-gradient(135deg, #0A0A0A 50%, #FFFFFF 50%)'
                         : item.dotColor,
                       border: isPB ? '1px solid #52525B' : 'none',
                     }}
@@ -153,9 +274,46 @@ export function AjustesView({
         </div>
       </section>
 
-      {/* Renda e Meta Mensal de Investimento */}
-      <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm space-y-4">
-        <h2 className="text-base font-extrabold text-ink">Sua renda e quanto quer guardar</h2>
+      {/* Planejamento Desacoplado (Mês Selecionado vs Padrão Futuro) */}
+      <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-extrabold text-ink">Planejamento financeiro</h2>
+            <p className="text-xs text-ink-muted">
+              {hasCustomMonthPlan
+                ? `Editando valores específicos de ${monthLabel}`
+                : `Usando seu planejamento padrão em ${monthLabel}`}
+            </p>
+          </div>
+          <MonthSelector selectedMonth={selectedMonth} onChangeMonth={onChangeMonth} />
+        </div>
+
+        {/* Toggle Claro de Escopo: Só este mês vs Definir como padrão */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1.5 rounded-2xl bg-subtle border border-line">
+          <button
+            type="button"
+            onClick={() => setSaveScope('month_only')}
+            className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition ${
+              saveScope === 'month_only'
+                ? 'bg-accent text-accent-fg shadow-sm'
+                : 'text-ink-secondary hover:text-ink'
+            }`}
+          >
+            Aplicar só em {monthLabel}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSaveScope('set_default')}
+            className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition ${
+              saveScope === 'set_default'
+                ? 'bg-accent text-accent-fg shadow-sm'
+                : 'text-ink-secondary hover:text-ink'
+            }`}
+          >
+            Definir como padrão para os próximos meses
+          </button>
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
@@ -164,12 +322,12 @@ export function AjustesView({
               className="flex items-center gap-1.5 text-xs font-bold text-ink-secondary mb-1.5"
             >
               <Wallet className="w-4 h-4 text-accent-soft-ink" />
-              Salário líquido do mês
+              Salário líquido de {monthLabel}
             </label>
             <CurrencyInput
               id="plan-salary"
               value={plan.salary}
-              onChange={(salary) => onUpdatePlan({ ...plan, salary })}
+              onChange={(salary) => applyPlanUpdate({ ...plan, salary })}
             />
           </div>
 
@@ -184,22 +342,13 @@ export function AjustesView({
             <CurrencyInput
               id="plan-inv-goal"
               value={plan.investmentGoal}
-              onChange={(investmentGoal) => onUpdatePlan({ ...plan, investmentGoal })}
+              onChange={(investmentGoal) => applyPlanUpdate({ ...plan, investmentGoal })}
             />
           </div>
         </div>
-      </section>
 
-      {/* Limites por Categoria + Validador Visual */}
-      <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm space-y-4">
-        <div>
-          <h2 className="text-base font-extrabold text-ink">Limite mensal por área</h2>
-          <p className="text-xs text-ink-muted">
-            Quanto você quer deixar separado para gastar em cada parte
-          </p>
-        </div>
-
-        <div className="space-y-3">
+        <div className="space-y-3 pt-2 border-t border-line-subtle">
+          <h3 className="text-sm font-extrabold text-ink">Limite mensal por área</h3>
           {CATEGORIES.map((cat) => (
             <div
               key={cat.key}
@@ -225,6 +374,7 @@ export function AjustesView({
           ))}
         </div>
 
+        {/* Validador Visual */}
         <div
           className={`rounded-2xl p-4 border space-y-2.5 transition ${
             exceedsSalary
@@ -234,9 +384,11 @@ export function AjustesView({
         >
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-bold">
             <span className={exceedsSalary ? 'text-rose-500' : 'text-emerald-500'}>
-              Limites + Meta: {formatCurrency(totalPlanned)}
+              Limites + Meta: {formatCurrency(totalPlanned, privacyMode)}
             </span>
-            <span className="text-ink-secondary">Salário: {formatCurrency(plan.salary)}</span>
+            <span className="text-ink-secondary">
+              Salário: {formatCurrency(plan.salary, privacyMode)}
+            </span>
           </div>
 
           <div className="w-full h-3 bg-subtle rounded-full overflow-hidden">
@@ -253,9 +405,9 @@ export function AjustesView({
               <>
                 <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
                 <p className="text-xs sm:text-sm font-semibold text-ink">
-                  Seus limites + meta de reserva passam{' '}
+                  Seus limites + meta passam{' '}
                   <strong className="text-rose-500">
-                    {formatCurrency(Math.abs(difference))}
+                    {formatCurrency(Math.abs(difference), privacyMode)}
                   </strong>{' '}
                   do seu salário. Reduza um pouco algum valor acima para fechar a conta!
                 </p>
@@ -269,7 +421,10 @@ export function AjustesView({
                 <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
                 <p className="text-xs sm:text-sm font-semibold text-ink">
                   Ótimo! Seu plano cabe no salário e ainda sobram{' '}
-                  <strong className="text-emerald-500">{formatCurrency(difference)}</strong> livres.
+                  <strong className="text-emerald-500">
+                    {formatCurrency(difference, privacyMode)}
+                  </strong>{' '}
+                  livres.
                 </p>
               </>
             ) : (
@@ -284,7 +439,17 @@ export function AjustesView({
         </div>
       </section>
 
-      {/* Seção recolhível: Regras de Importação (Aprendidas e Ignoradas) */}
+      {/* Seção: Contas Fixas Todo Mês */}
+      <RecurringBillsSection
+        recurringExpenses={recurringExpenses}
+        privacyMode={privacyMode}
+        onAddRecurring={onAddRecurring}
+        onToggleRecurring={onToggleRecurring}
+        onDeleteRecurring={onDeleteRecurring}
+        onNotify={onNotify}
+      />
+
+      {/* Seção recolhível: Regras de Importação */}
       <section className="bg-card rounded-3xl border border-line shadow-sm overflow-hidden">
         <button
           type="button"
@@ -319,7 +484,6 @@ export function AjustesView({
 
         {showRulesSection && (
           <div className="px-5 sm:px-6 pb-5 sm:pb-6 pt-2 border-t border-line-subtle space-y-5">
-            {/* Regras de Categorias Aprendidas */}
             <div className="space-y-2.5">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-ink-muted flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
@@ -328,8 +492,8 @@ export function AjustesView({
 
               {learnedRuleEntries.length === 0 ? (
                 <p className="text-xs text-ink-muted bg-subtle/60 rounded-2xl p-3.5">
-                  Nenhuma regra personalizada ainda. Quando você ajustar a categoria de um item ao
-                  importar um extrato, ela aparecerá aqui automaticamente.
+                  Nenhuma regra personalizada ainda. Ao ajustar a categoria de um item durante a
+                  importação do extrato, ela aparece aqui automaticamente.
                 </p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -353,7 +517,6 @@ export function AjustesView({
                         }}
                         className="p-1.5 rounded-xl text-ink-muted hover:text-rose-500 hover:bg-rose-500/10 transition shrink-0"
                         aria-label={`Remover regra ${key}`}
-                        title="Excluir regra"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -363,7 +526,6 @@ export function AjustesView({
               )}
             </div>
 
-            {/* Termos Ignorados Sempre */}
             <div className="space-y-2.5 pt-2 border-t border-line-subtle">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-ink-muted flex items-center gap-1.5">
                 <EyeOff className="w-3.5 h-3.5 text-amber-500" />
@@ -372,8 +534,8 @@ export function AjustesView({
 
               {sortedIgnored.length === 0 ? (
                 <p className="text-xs text-ink-muted bg-subtle/60 rounded-2xl p-3.5">
-                  Nenhum termo personalizado ignorado. Aplicações em CDB, resgates e linhas de saldo
-                  já são ignorados nativamente pelo aplicativo.
+                  Nenhum termo personalizado ignorado. Aplicações em CDB, resgates e saldos já são
+                  ignorados nativamente.
                 </p>
               ) : (
                 <div className="flex flex-wrap gap-2">
@@ -391,7 +553,6 @@ export function AjustesView({
                         }}
                         className="text-ink-muted hover:text-rose-500 transition"
                         aria-label={`Remover ${term} dos ignorados`}
-                        title="Parar de ignorar"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -409,16 +570,16 @@ export function AjustesView({
         <div>
           <h2 className="text-base font-extrabold text-ink">Backup e limpeza</h2>
           <p className="text-xs text-ink-muted">
-            Seus gastos, comprovantes, investimentos e regras ficam salvos neste aparelho
-            (IndexedDB).
+            Anexos ficam em store binária separada (`anexos_blobs`) e são incluídos automaticamente
+            ao exportar seu backup JSON.
           </p>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <button
             type="button"
-            onClick={() => {
-              onExportBackup();
+            onClick={async () => {
+              await onExportBackup();
               onNotify('Backup completo baixado com sucesso!');
             }}
             className="flex items-center justify-center gap-2 py-3 px-4 rounded-2xl border border-line bg-subtle hover:opacity-90 text-sm font-bold text-ink transition"
@@ -457,7 +618,8 @@ export function AjustesView({
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3 bg-rose-500/10 border border-rose-500/30 rounded-2xl p-3.5">
               <p className="text-xs sm:text-sm font-semibold text-ink">
-                Isso apaga todos os gastos e aportes registrados para você começar limpo. Confirmar?
+                Isso apaga todos os gastos, contas recorrentes e aportes para você começar limpo.
+                Confirmar?
               </p>
               <div className="flex items-center gap-2">
                 <button
@@ -486,3 +648,5 @@ export function AjustesView({
     </div>
   );
 }
+
+export default AjustesView;

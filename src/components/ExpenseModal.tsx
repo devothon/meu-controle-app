@@ -8,13 +8,16 @@ import {
   Paperclip,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES, PAYMENT_METHODS } from '../data/initialData';
+import { NewExpenseInput } from '../hooks/useFinanceStore';
+import { deleteAttachmentBlob, getAttachmentBlobUrl } from '../services/storage';
 import {
+  AttachmentMeta,
   CategoryKey,
   Expense,
-  ExpenseAttachment,
   ExpenseStatus,
   PaymentMethod,
 } from '../types';
@@ -26,13 +29,22 @@ import { CurrencyInput } from './CurrencyInput';
 interface ExpenseModalProps {
   isOpen: boolean;
   editingExpense: Expense | null;
+  allExpenses: Expense[];
   onClose: () => void;
-  onSave: (data: Omit<Expense, 'id'>, existingId?: string) => void;
+  onSave: (data: NewExpenseInput, existingId?: string, newBlob?: Blob) => Promise<void> | void;
+}
+
+interface QuickPreset {
+  label: string;
+  category: CategoryKey;
+  paymentMethod: PaymentMethod;
+  count: number;
 }
 
 export function ExpenseModal({
   isOpen,
   editingExpense,
+  allExpenses,
   onClose,
   onSave,
 }: ExpenseModalProps) {
@@ -42,16 +54,44 @@ export function ExpenseModal({
   const [category, setCategory] = useState<CategoryKey>('rotina');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Pix');
   const [date, setDate] = useState<string>(getTodayISO());
-  const [attachment, setAttachment] = useState<ExpenseAttachment | undefined>(undefined);
+  const [attachmentMeta, setAttachmentMeta] = useState<AttachmentMeta | undefined>(undefined);
+  const [pendingBlob, setPendingBlob] = useState<Blob | undefined>(undefined);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isCompressing, setIsCompressing] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Calcula automaticamente os 4 gastos mais frequentes do usuário para lançamento em 3 segundos
+  const quickPresets = useMemo<QuickPreset[]>(() => {
+    const map = new Map<string, QuickPreset>();
+    for (const exp of allExpenses) {
+      const clean = exp.description.trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        map.set(key, {
+          label: clean,
+          category: exp.category,
+          paymentMethod: exp.paymentMethod,
+          count: 1,
+        });
+      }
+    }
+    return Array.from(map.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 4);
+  }, [allExpenses]);
+
   useEffect(() => {
     if (!isOpen) return;
     setError('');
     setIsCompressing(false);
+    setPendingBlob(undefined);
+
     if (editingExpense) {
       setAmount(editingExpense.amount);
       setStatus(editingExpense.status === 'pendente' ? 'pendente' : 'pago');
@@ -59,7 +99,7 @@ export function ExpenseModal({
       setCategory(editingExpense.category);
       setPaymentMethod(editingExpense.paymentMethod);
       setDate(editingExpense.date);
-      setAttachment(editingExpense.attachment);
+      setAttachmentMeta(editingExpense.attachmentMeta);
     } else {
       setAmount(0);
       setStatus('pago');
@@ -67,11 +107,49 @@ export function ExpenseModal({
       setCategory('rotina');
       setPaymentMethod('Pix');
       setDate(getTodayISO());
-      setAttachment(undefined);
+      setAttachmentMeta(undefined);
     }
   }, [isOpen, editingExpense]);
 
+  // Gerencia URL de pré-visualização da miniatura (com revokeObjectURL limpo)
+  useEffect(() => {
+    if (!isOpen || !attachmentMeta || attachmentMeta.mimeType === 'application/pdf') {
+      setPreviewUrl(null);
+      return;
+    }
+
+    if (pendingBlob) {
+      const localUrl = URL.createObjectURL(pendingBlob);
+      setPreviewUrl(localUrl);
+      return () => URL.revokeObjectURL(localUrl);
+    }
+
+    let active = true;
+    let loadedUrl: string | null = null;
+    getAttachmentBlobUrl(attachmentMeta.id).then((url) => {
+      if (!active) {
+        if (url) URL.revokeObjectURL(url);
+        return;
+      }
+      loadedUrl = url;
+      setPreviewUrl(url);
+    });
+
+    return () => {
+      active = false;
+      if (loadedUrl) URL.revokeObjectURL(loadedUrl);
+    };
+  }, [isOpen, attachmentMeta, pendingBlob]);
+
   if (!isOpen) return null;
+
+  const handleApplyQuickPreset = (preset: QuickPreset) => {
+    setDescription(preset.label);
+    setCategory(preset.category);
+    setPaymentMethod(preset.paymentMethod);
+    const amountEl = document.getElementById('expense-amount');
+    amountEl?.focus();
+  };
 
   const handleAttachmentSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -80,7 +158,8 @@ export function ExpenseModal({
     setIsCompressing(true);
     try {
       const processed = await processAttachmentFile(file);
-      setAttachment(processed);
+      setAttachmentMeta(processed.meta);
+      setPendingBlob(processed.blob);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível anexar esse arquivo.');
     } finally {
@@ -89,18 +168,27 @@ export function ExpenseModal({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (amount <= 0) {
       setError('Informe o valor do gasto antes de salvar.');
       return;
     }
+
+    // Se o usuário removeu ou trocou um anexo antigo salvo, limpa o Blob anterior do IndexedDB
+    if (
+      editingExpense?.attachmentMeta?.id &&
+      editingExpense.attachmentMeta.id !== attachmentMeta?.id
+    ) {
+      void deleteAttachmentBlob(editingExpense.attachmentMeta.id);
+    }
+
     const cleanDesc =
       description.trim() ||
       CATEGORIES.find((c) => c.key === category)?.shortLabel ||
       'Gasto';
 
-    onSave(
+    await onSave(
       {
         amount,
         status,
@@ -109,9 +197,11 @@ export function ExpenseModal({
         paymentMethod,
         date: date || getTodayISO(),
         importHash: editingExpense?.importHash,
-        attachment,
+        recurringId: editingExpense?.recurringId,
+        attachmentMeta,
       },
-      editingExpense?.id
+      editingExpense?.id,
+      pendingBlob
     );
     onClose();
   };
@@ -130,7 +220,7 @@ export function ExpenseModal({
             <h2 className="text-lg font-extrabold text-ink">
               {editingExpense ? 'Editar gasto' : 'Novo gasto'}
             </h2>
-            <p className="text-xs text-ink-muted">Anote contas já pagas ou que ainda vão vencer</p>
+            <p className="text-xs text-ink-muted">Anote em segundos com foco total no valor</p>
           </div>
           <button
             type="button"
@@ -143,7 +233,39 @@ export function ExpenseModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Seletor visual de dois estados: Pago vs A pagar */}
+          {/* Chips de "Mais usados" (Lançamento em 3 segundos no modo criação) */}
+          {!editingExpense && quickPresets.length > 0 && (
+            <div>
+              <span className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-ink-muted mb-1.5">
+                <Zap className="w-3 h-3 text-accent-soft-ink" />
+                Mais usados (1 toque)
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {quickPresets.map((preset) => {
+                  const isSelected =
+                    description.toLowerCase() === preset.label.toLowerCase() &&
+                    category === preset.category;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => handleApplyQuickPreset(preset)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                        isSelected
+                          ? 'border-accent bg-accent-soft text-accent-soft-ink'
+                          : 'border-line bg-subtle text-ink-secondary hover:text-ink'
+                      }`}
+                    >
+                      <CategoryIcon category={preset.category} className="w-3.5 h-3.5" />
+                      <span className="truncate max-w-[130px]">{preset.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Seletor visual Pago vs A pagar */}
           <div
             className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-subtle border border-line"
             role="group"
@@ -175,7 +297,7 @@ export function ExpenseModal({
             </button>
           </div>
 
-          {/* Valor em destaque */}
+          {/* Valor */}
           <div>
             <label
               htmlFor="expense-amount"
@@ -289,7 +411,7 @@ export function ExpenseModal({
             />
           </div>
 
-          {/* Campo de Anexo (Comprovante / Conta) */}
+          {/* Anexo em Blob separado */}
           <div>
             <span className="block text-xs font-bold text-ink-secondary mb-1.5">
               Comprovante ou boleto/conta (opcional)
@@ -302,7 +424,7 @@ export function ExpenseModal({
               className="hidden"
             />
 
-            {!attachment ? (
+            {!attachmentMeta ? (
               <button
                 type="button"
                 disabled={isCompressing}
@@ -312,7 +434,7 @@ export function ExpenseModal({
                 {isCompressing ? (
                   <>
                     <Loader2 className="w-5 h-5 animate-spin text-accent-soft-ink" />
-                    <span>Otimizando comprovante...</span>
+                    <span>Comprimindo comprovante...</span>
                   </>
                 ) : (
                   <>
@@ -324,13 +446,13 @@ export function ExpenseModal({
             ) : (
               <div className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-elevated p-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  {attachment.mimeType === 'application/pdf' ? (
+                  {attachmentMeta.mimeType === 'application/pdf' || !previewUrl ? (
                     <div className="w-12 h-12 rounded-xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
                       <FileText className="w-6 h-6" />
                     </div>
                   ) : (
                     <img
-                      src={attachment.dataUrl}
+                      src={previewUrl}
                       alt="Prévia do comprovante"
                       className="w-12 h-12 rounded-xl object-cover border border-line bg-white shrink-0"
                     />
@@ -338,10 +460,10 @@ export function ExpenseModal({
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-ink truncate flex items-center gap-1">
                       <Paperclip className="w-3.5 h-3.5 text-accent-soft-ink shrink-0" />
-                      <span className="truncate">{attachment.name}</span>
+                      <span className="truncate">{attachmentMeta.name}</span>
                     </p>
                     <p className="text-[11px] text-ink-muted">
-                      {formatFileSize(attachment.sizeBytes)} • Pronto para salvar
+                      {formatFileSize(attachmentMeta.sizeBytes)} • Otimizado
                     </p>
                   </div>
                 </div>
@@ -356,7 +478,10 @@ export function ExpenseModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setAttachment(undefined)}
+                    onClick={() => {
+                      setAttachmentMeta(undefined);
+                      setPendingBlob(undefined);
+                    }}
                     className="p-2 rounded-xl text-rose-500 hover:bg-rose-500/10 transition"
                     aria-label="Remover comprovante"
                     title="Remover comprovante"

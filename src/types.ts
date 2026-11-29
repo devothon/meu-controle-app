@@ -12,14 +12,21 @@ export type TabKey = 'inicio' | 'extrato' | 'investimentos' | 'ajustes';
 
 export type TrafficStatus = 'green' | 'yellow' | 'red';
 
-export interface ExpenseAttachment {
-  name: string;
-  mimeType: string;
-  dataUrl: string;
-  sizeBytes: number;
+export interface SyncMetadata {
+  createdAt: string;
+  updatedAt: string;
+  deletedAt?: string | null;
 }
 
-export interface Expense {
+export interface AttachmentMeta {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  storagePath?: string;
+}
+
+export interface Expense extends SyncMetadata {
   id: string;
   date: string; // YYYY-MM-DD
   description: string;
@@ -28,23 +35,41 @@ export interface Expense {
   paymentMethod: PaymentMethod;
   status?: ExpenseStatus; // Padrão: 'pago'
   importHash?: string;
-  attachment?: ExpenseAttachment;
+  recurringId?: string;
+  attachmentMeta?: AttachmentMeta;
 }
 
-export interface Investment {
+export interface ExtraIncome extends SyncMetadata {
+  id: string;
+  date: string; // YYYY-MM-DD
+  description: string;
+  amount: number;
+}
+
+export interface RecurringExpense extends SyncMetadata {
+  id: string;
+  description: string;
+  amount: number;
+  category: CategoryKey;
+  paymentMethod: PaymentMethod;
+  dayOfMonth: number; // 1..31
+  active: boolean;
+}
+
+export interface Investment extends SyncMetadata {
   id: string;
   date: string; // YYYY-MM-DD
   amount: number;
-  type: string; // Ex: CDB, Caixinha / Cofrinho, Tesouro Selic...
-  institutionOrGoal: string; // Ex: CDB Itaú - Reserva
-  yieldType?: YieldType; // Padrão retroativo: 'cdi'
-  yieldPercent?: number; // Ex: 100 para 100% do CDI, ou taxa anual em % se prefixado
+  type: string;
+  institutionOrGoal: string;
+  yieldType?: YieldType;
+  yieldPercent?: number;
 }
 
 export interface RatesData {
-  cdi: number; // % ao ano, ex: 11.15
-  selic: number; // % ao ano, ex: 11.25
-  updatedAt: string; // ISO string
+  cdi: number;
+  selic: number;
+  updatedAt: string;
   source: 'api' | 'manual' | 'fallback';
 }
 
@@ -68,9 +93,12 @@ export interface AppData {
   version: number;
   isDemoData: boolean;
   theme: ThemeKey;
+  privacyMode: boolean;
   defaultPlan: MonthPlan;
   monthlyPlans: Record<string, MonthPlan>;
   expenses: Expense[];
+  extraIncomes: ExtraIncome[];
+  recurringExpenses: RecurringExpense[];
   investments: Investment[];
   categoryRules: CategoryRulesMap;
   ignoredRules: string[];

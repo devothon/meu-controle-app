@@ -1,19 +1,16 @@
-import { ExpenseAttachment } from '../types';
+import { AttachmentMeta } from '../types';
+import { generateUUID } from './format';
 
 const MAX_IMAGE_DIMENSION = 1200;
 const JPEG_QUALITY = 0.75;
 const MAX_PDF_BYTES = 3 * 1024 * 1024; // 3 MB
 
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Não foi possível ler o arquivo selecionado.'));
-    reader.readAsDataURL(file);
-  });
+export interface ProcessedAttachment {
+  meta: AttachmentMeta;
+  blob: Blob;
 }
 
-function compressImageFile(file: File): Promise<ExpenseAttachment> {
+function compressImageToBlob(file: File): Promise<ProcessedAttachment> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
@@ -42,22 +39,30 @@ function compressImageFile(file: File): Promise<ExpenseAttachment> {
         return;
       }
 
-      // Fundo branco garante boa leitura caso a imagem original seja PNG transparente
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-      const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
-      const base64Length = dataUrl.split(',')[1]?.length ?? dataUrl.length;
-      const sizeBytes = Math.round((base64Length * 3) / 4);
-      const baseName = file.name.replace(/\.[^.]+$/, '') || 'comprovante';
-
-      resolve({
-        name: `${baseName}.jpg`,
-        mimeType: 'image/jpeg',
-        dataUrl,
-        sizeBytes,
-      });
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            reject(new Error('Falha ao comprimir a imagem.'));
+            return;
+          }
+          const baseName = file.name.replace(/\.[^.]+$/, '') || 'comprovante';
+          resolve({
+            meta: {
+              id: generateUUID(),
+              name: `${baseName}.jpg`,
+              mimeType: 'image/jpeg',
+              sizeBytes: blob.size,
+            },
+            blob,
+          });
+        },
+        'image/jpeg',
+        JPEG_QUALITY
+      );
     };
 
     img.onerror = () => {
@@ -69,7 +74,7 @@ function compressImageFile(file: File): Promise<ExpenseAttachment> {
   });
 }
 
-export async function processAttachmentFile(file: File): Promise<ExpenseAttachment> {
+export async function processAttachmentFile(file: File): Promise<ProcessedAttachment> {
   const isPdf =
     file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
   const isImage =
@@ -80,20 +85,55 @@ export async function processAttachmentFile(file: File): Promise<ExpenseAttachme
     if (file.size > MAX_PDF_BYTES) {
       throw new Error('Esse PDF passa de 3 MB. Escolha um arquivo de até 3 MB.');
     }
-    const dataUrl = await readFileAsDataUrl(file);
+    const buffer = await file.arrayBuffer();
+    const blob = new Blob([buffer], { type: 'application/pdf' });
     return {
-      name: file.name || 'comprovante.pdf',
-      mimeType: 'application/pdf',
-      dataUrl,
-      sizeBytes: file.size,
+      meta: {
+        id: generateUUID(),
+        name: file.name || 'comprovante.pdf',
+        mimeType: 'application/pdf',
+        sizeBytes: blob.size,
+      },
+      blob,
     };
   }
 
   if (isImage) {
-    return compressImageFile(file);
+    return compressImageToBlob(file);
   }
 
   throw new Error('Formato não aceito. Escolha uma foto (JPG, PNG, WebP) ou um PDF.');
+}
+
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx === -1) {
+    return new Blob([dataUrl], { type: 'application/octet-stream' });
+  }
+  const header = dataUrl.slice(0, commaIdx);
+  const payload = dataUrl.slice(commaIdx + 1);
+  const mimeMatch = /data:([^;]+)/i.exec(header);
+  const mimeType = mimeMatch ? mimeMatch[1] : 'application/octet-stream';
+
+  if (header.includes(';base64')) {
+    const binary = atob(payload);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mimeType });
+  }
+
+  return new Blob([decodeURIComponent(payload)], { type: mimeType });
+}
+
+export function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Falha ao serializar anexo para backup.'));
+    reader.readAsDataURL(blob);
+  });
 }
 
 export function formatFileSize(bytes: number): string {

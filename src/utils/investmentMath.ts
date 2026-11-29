@@ -218,11 +218,12 @@ export function projectInvestmentsHorizon(
 export interface GrowthCurvePoint {
   label: string;
   semJuros: number;
+  naPoupanca: number;
   comRendimento: number;
   ganhoLiquido: number;
 }
 
-/** Constrói pontos da curva de crescimento (Hoje até +12 meses) para o AreaChart */
+/** Constrói pontos da curva de crescimento (Hoje até +12 meses) comparando Carteira vs Poupança vs Parado */
 export function buildGrowthCurve12Months(
   investments: Investment[],
   rates: RatesData,
@@ -244,12 +245,14 @@ export function buildGrowthCurve12Months(
   }));
 
   const currentNetTotal = baseItems.reduce((acc, r) => acc + r.toDate.netTotal, 0);
+  const poupancaAnnual = getEffectiveAnnualRate('poupanca', 100, rates);
 
   return steps.map((step) => {
     if (step.months === 0) {
       return {
         label: step.label,
         semJuros: Number(currentNetTotal.toFixed(2)),
+        naPoupanca: Number(currentNetTotal.toFixed(2)),
         comRendimento: Number(currentNetTotal.toFixed(2)),
         ganhoLiquido: 0,
       };
@@ -277,9 +280,13 @@ export function buildGrowthCurve12Months(
       projectedNetSum += base + netGain;
     }
 
+    const poupFactor = Math.pow(1 + poupancaAnnual / 100, extraBusinessDays / BUSINESS_DAYS_PER_YEAR);
+    const poupTotal = currentNetTotal * poupFactor;
+
     return {
       label: step.label,
       semJuros: Number(currentNetTotal.toFixed(2)),
+      naPoupanca: Number(poupTotal.toFixed(2)),
       comRendimento: Number(projectedNetSum.toFixed(2)),
       ganhoLiquido: Number(Math.max(0, projectedNetSum - currentNetTotal).toFixed(2)),
     };
