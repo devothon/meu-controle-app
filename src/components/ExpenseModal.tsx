@@ -1,7 +1,23 @@
-import { Camera, Check, FileText, Loader2, Paperclip, Trash2, X } from 'lucide-react';
+import {
+  Camera,
+  Check,
+  CheckCircle2,
+  Clock,
+  FileText,
+  Loader2,
+  Paperclip,
+  Trash2,
+  X,
+} from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { CATEGORIES, PAYMENT_METHODS } from '../data/initialData';
-import { CategoryKey, Expense, ExpenseAttachment, PaymentMethod } from '../types';
+import {
+  CategoryKey,
+  Expense,
+  ExpenseAttachment,
+  ExpenseStatus,
+  PaymentMethod,
+} from '../types';
 import { formatFileSize, processAttachmentFile } from '../utils/attachments';
 import { getTodayISO } from '../utils/format';
 import { CategoryIcon, PaymentIcon } from './CategoryIcon';
@@ -21,6 +37,7 @@ export function ExpenseModal({
   onSave,
 }: ExpenseModalProps) {
   const [amount, setAmount] = useState<number>(0);
+  const [status, setStatus] = useState<ExpenseStatus>('pago');
   const [description, setDescription] = useState<string>('');
   const [category, setCategory] = useState<CategoryKey>('rotina');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Pix');
@@ -37,6 +54,7 @@ export function ExpenseModal({
     setIsCompressing(false);
     if (editingExpense) {
       setAmount(editingExpense.amount);
+      setStatus(editingExpense.status === 'pendente' ? 'pendente' : 'pago');
       setDescription(editingExpense.description);
       setCategory(editingExpense.category);
       setPaymentMethod(editingExpense.paymentMethod);
@@ -44,6 +62,7 @@ export function ExpenseModal({
       setAttachment(editingExpense.attachment);
     } else {
       setAmount(0);
+      setStatus('pago');
       setDescription('');
       setCategory('rotina');
       setPaymentMethod('Pix');
@@ -84,10 +103,12 @@ export function ExpenseModal({
     onSave(
       {
         amount,
+        status,
         description: cleanDesc,
         category,
         paymentMethod,
         date: date || getTodayISO(),
+        importHash: editingExpense?.importHash,
         attachment,
       },
       editingExpense?.id
@@ -109,7 +130,7 @@ export function ExpenseModal({
             <h2 className="text-lg font-extrabold text-ink">
               {editingExpense ? 'Editar gasto' : 'Novo gasto'}
             </h2>
-            <p className="text-xs text-ink-muted">Rápido, simples e com opção de comprovante</p>
+            <p className="text-xs text-ink-muted">Anote contas já pagas ou que ainda vão vencer</p>
           </div>
           <button
             type="button"
@@ -122,13 +143,45 @@ export function ExpenseModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Seletor visual de dois estados: Pago vs A pagar */}
+          <div
+            className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-subtle border border-line"
+            role="group"
+            aria-label="Situação do pagamento"
+          >
+            <button
+              type="button"
+              onClick={() => setStatus('pago')}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${
+                status === 'pago'
+                  ? 'bg-accent text-accent-fg shadow-sm'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              Pago
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatus('pendente')}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${
+                status === 'pendente'
+                  ? 'bg-amber-500 text-slate-950 shadow-sm'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
+            >
+              <Clock className="w-4 h-4" />
+              A pagar
+            </button>
+          </div>
+
           {/* Valor em destaque */}
           <div>
             <label
               htmlFor="expense-amount"
               className="block text-xs font-bold text-ink-secondary mb-1.5 text-center"
             >
-              Quanto você gastou?
+              {status === 'pendente' ? 'Qual o valor da conta?' : 'Quanto você gastou?'}
             </label>
             <CurrencyInput
               id="expense-amount"
@@ -148,7 +201,10 @@ export function ExpenseModal({
 
           {/* Descrição */}
           <div>
-            <label htmlFor="expense-desc" className="block text-xs font-bold text-ink-secondary mb-1.5">
+            <label
+              htmlFor="expense-desc"
+              className="block text-xs font-bold text-ink-secondary mb-1.5"
+            >
               O que foi?
             </label>
             <input
@@ -158,7 +214,7 @@ export function ExpenseModal({
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Ex: Almoço, Mercado, Conta de luz..."
               maxLength={60}
-              className="w-full rounded-xl bg-subtle border border-line px-3.5 py-2.5 text-sm font-medium text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent focus:bg-card transition"
+              className="w-full rounded-xl bg-subtle border border-line px-3.5 py-2.5 text-base font-medium text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent focus:bg-card transition"
             />
           </div>
 
@@ -192,9 +248,9 @@ export function ExpenseModal({
           {/* Meio de pagamento */}
           <div>
             <span className="block text-xs font-bold text-ink-secondary mb-1.5">
-              Como você pagou?
+              {status === 'pendente' ? 'Como pretende pagar?' : 'Como você pagou?'}
             </span>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {PAYMENT_METHODS.map((method) => {
                 const selected = paymentMethod === method;
                 return (
@@ -218,22 +274,25 @@ export function ExpenseModal({
 
           {/* Data */}
           <div>
-            <label htmlFor="expense-date" className="block text-xs font-bold text-ink-secondary mb-1.5">
-              Data do gasto
+            <label
+              htmlFor="expense-date"
+              className="block text-xs font-bold text-ink-secondary mb-1.5"
+            >
+              {status === 'pendente' ? 'Data de vencimento' : 'Data do gasto'}
             </label>
             <input
               id="expense-date"
               type="date"
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className="w-full rounded-xl bg-subtle border border-line px-3.5 py-2.5 text-sm font-semibold text-ink focus:outline-none focus:border-accent focus:bg-card transition"
+              className="w-full rounded-xl bg-subtle border border-line px-3.5 py-2.5 text-base font-semibold text-ink focus:outline-none focus:border-accent focus:bg-card transition"
             />
           </div>
 
           {/* Campo de Anexo (Comprovante / Conta) */}
           <div>
             <span className="block text-xs font-bold text-ink-secondary mb-1.5">
-              Comprovante ou conta (opcional)
+              Comprovante ou boleto/conta (opcional)
             </span>
             <input
               ref={fileInputRef}
@@ -258,7 +317,7 @@ export function ExpenseModal({
                 ) : (
                   <>
                     <Camera className="w-5 h-5 text-accent-soft-ink shrink-0" />
-                    <span>Anexar conta ou comprovante — Foto ou PDF</span>
+                    <span>Anexar conta ou comprovante (Foto ou PDF)</span>
                   </>
                 )}
               </button>
@@ -315,7 +374,11 @@ export function ExpenseModal({
             className="w-full flex items-center justify-center gap-2 bg-accent hover:bg-accent-hover active:scale-[0.99] text-accent-fg font-bold text-base py-3.5 rounded-2xl shadow-md transition disabled:opacity-50"
           >
             <Check className="w-5 h-5" />
-            {editingExpense ? 'Salvar alterações' : 'Salvar gasto'}
+            {editingExpense
+              ? 'Salvar alterações'
+              : status === 'pendente'
+                ? 'Salvar conta a pagar'
+                : 'Salvar gasto'}
           </button>
         </form>
       </div>

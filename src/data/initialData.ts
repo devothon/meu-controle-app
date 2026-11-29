@@ -1,4 +1,5 @@
-import { AppData, CategoryKey, MonthPlan, PaymentMethod, ThemeKey } from '../types';
+import { AppData, CategoryKey, MonthPlan, PaymentMethod, ThemeKey, YieldType } from '../types';
+import { shiftMonth } from '../utils/format';
 
 export interface ThemeMeta {
   key: ThemeKey;
@@ -62,16 +63,16 @@ export const THEMES: ThemeMeta[] = [
     key: 'pb',
     label: 'Preto e Branco',
     description: 'Modo escuro minimalista de alto contraste',
-    dotColor: '#18181B',
-    metaThemeColor: '#09090B',
+    dotColor: '#171717',
+    metaThemeColor: '#0A0A0A',
     categoryColors: {
-      fixas: '#FAFAFA',
+      fixas: '#FFFFFF',
       rotina: '#A1A1AA',
       lazer: '#52525B',
     },
-    investmentPalette: ['#FAFAFA', '#D4D4D8', '#A1A1AA', '#71717A', '#52525B'],
-    barGastoColor: '#FAFAFA',
-    barLimitColor: '#3F3F46',
+    investmentPalette: ['#FFFFFF', '#D4D4D8', '#A1A1AA', '#71717A', '#52525B'],
+    barGastoColor: '#FFFFFF',
+    barLimitColor: '#404040',
   },
 ];
 
@@ -116,14 +117,58 @@ export const CATEGORY_MAP: Record<CategoryKey, CategoryMeta> = {
   lazer: CATEGORIES[2],
 };
 
-export const PAYMENT_METHODS: PaymentMethod[] = ['Pix', 'Débito', 'Dinheiro'];
+export const PAYMENT_METHODS: PaymentMethod[] = ['Pix', 'Débito', 'Dinheiro', 'Boleto'];
 
-export const INVESTMENT_SUGGESTIONS: string[] = [
-  'Caixinha / Cofrinho',
-  'CDB',
-  'Tesouro Selic',
-  'Poupança',
-  'Ações / FIIs',
+export interface InvestmentShortcut {
+  id: string;
+  chipLabel: string;
+  type: string;
+  yieldType: YieldType;
+  yieldPercent: number;
+  suggestedGoalPlaceholder: string;
+}
+
+export const INVESTMENT_SHORTCUTS: InvestmentShortcut[] = [
+  {
+    id: 'cdb-itau',
+    chipLabel: 'CDB Itaú (100% CDI)',
+    type: 'CDB',
+    yieldType: 'cdi',
+    yieldPercent: 100,
+    suggestedGoalPlaceholder: 'Ex: CDB Itaú - Reserva',
+  },
+  {
+    id: 'caixinha',
+    chipLabel: 'Caixinha / Cofrinho (100% CDI)',
+    type: 'Caixinha / Cofrinho',
+    yieldType: 'cdi',
+    yieldPercent: 100,
+    suggestedGoalPlaceholder: 'Ex: Caixinha Nubank - Emergência',
+  },
+  {
+    id: 'selic',
+    chipLabel: 'Tesouro Selic',
+    type: 'Tesouro Selic',
+    yieldType: 'selic',
+    yieldPercent: 100,
+    suggestedGoalPlaceholder: 'Ex: Tesouro Selic - Reserva',
+  },
+  {
+    id: 'poupanca',
+    chipLabel: 'Poupança',
+    type: 'Poupança',
+    yieldType: 'poupanca',
+    yieldPercent: 100,
+    suggestedGoalPlaceholder: 'Ex: Poupança Itaú',
+  },
+  {
+    id: 'personalizado',
+    chipLabel: 'Personalizado',
+    type: 'Personalizado',
+    yieldType: 'prefixado',
+    yieldPercent: 12,
+    suggestedGoalPlaceholder: 'Ex: LCI / CDB Prefixado / Ações',
+  },
 ];
 
 export const DEFAULT_DEMO_PLAN: MonthPlan = {
@@ -141,33 +186,35 @@ function createDemoReceiptDataUrl(monthKey: string): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="520" height="680" viewBox="0 0 520 680">
     <rect width="520" height="680" fill="#F1F5F9"/>
     <rect x="36" y="32" width="448" height="616" rx="24" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2"/>
-    <circle cx="260" cy="96" r="28" fill="#DCFCE7"/>
-    <path d="M248 96l8 8 16-17" stroke="#16A34A" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="260" y="152" text-anchor="middle" font-family="sans-serif" font-size="20" font-weight="700" fill="#0F172A">Comprovante de Pagamento</text>
-    <text x="260" y="178" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#64748B">Exemplo ilustrativo • 10/${m}/${y} às 14:22</text>
+    <circle cx="260" cy="96" r="28" fill="#FEF3C7"/>
+    <path d="M260 82v16l10 6" stroke="#D97706" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="260" y="152" text-anchor="middle" font-family="sans-serif" font-size="20" font-weight="700" fill="#0F172A">Fatura de Luz e Internet</text>
+    <text x="260" y="178" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#64748B">Exemplo ilustrativo • Vencimento 28/${m}/${y}</text>
     <line x1="68" y1="208" x2="452" y2="208" stroke="#E2E8F0" stroke-dasharray="6 4"/>
-    <text x="260" y="252" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#64748B">VALOR PAGO</text>
+    <text x="260" y="252" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#64748B">VALOR DA CONTA</text>
     <text x="260" y="294" text-anchor="middle" font-family="sans-serif" font-size="36" font-weight="800" fill="#0F172A">R$ 130,00</text>
     <line x1="68" y1="330" x2="452" y2="330" stroke="#E2E8F0" stroke-dasharray="6 4"/>
     <text x="72" y="374" font-family="sans-serif" font-size="13" fill="#64748B">Descrição</text>
     <text x="448" y="374" text-anchor="end" font-family="sans-serif" font-size="14" font-weight="700" fill="#0F172A">Luz e Internet Residencial</text>
     <text x="72" y="418" font-family="sans-serif" font-size="13" fill="#64748B">Categoria</text>
     <text x="448" y="418" text-anchor="end" font-family="sans-serif" font-size="14" font-weight="600" fill="#0F172A">Contas Fixas</text>
-    <text x="72" y="462" font-family="sans-serif" font-size="13" fill="#64748B">Forma de pagamento</text>
-    <text x="448" y="462" text-anchor="end" font-family="sans-serif" font-size="14" font-weight="600" fill="#0F172A">Débito em conta</text>
-    <text x="72" y="506" font-family="sans-serif" font-size="13" fill="#64748B">Código de autenticação</text>
-    <text x="448" y="506" text-anchor="end" font-family="monospace" font-size="12" fill="#475569">E94A-8821-CTRL-2026</text>
+    <text x="72" y="462" font-family="sans-serif" font-size="13" fill="#64748B">Forma prevista</text>
+    <text x="448" y="462" text-anchor="end" font-family="sans-serif" font-size="14" font-weight="600" fill="#0F172A">Pix / Débito</text>
+    <text x="72" y="506" font-family="sans-serif" font-size="13" fill="#64748B">Código de referência</text>
+    <text x="448" y="506" text-anchor="end" font-family="monospace" font-size="12" fill="#475569">FAT-8821-CTRL-2026</text>
     <rect x="68" y="552" width="384" height="58" rx="14" fill="#F8FAFC"/>
-    <text x="260" y="586" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#64748B">Comprovante salvo no seu aparelho (Meu Controle)</text>
+    <text x="260" y="586" text-anchor="middle" font-family="sans-serif" font-size="12" fill="#64748B">Conta anexada no seu aparelho (Meus Gastos)</text>
   </svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
 export function createInitialDemoData(monthKey: string, initialTheme: ThemeKey = 'azul'): AppData {
   const receiptUrl = createDemoReceiptDataUrl(monthKey);
+  const threeMonthsAgo = shiftMonth(monthKey, -3);
+  const twoMonthsAgo = shiftMonth(monthKey, -2);
 
   return {
-    version: 2,
+    version: 3,
     isDemoData: true,
     theme: initialTheme,
     defaultPlan: {
@@ -190,16 +237,18 @@ export function createInitialDemoData(monthKey: string, initialTheme: ThemeKey =
         amount: 550,
         category: 'fixas',
         paymentMethod: 'Pix',
+        status: 'pago',
       },
       {
         id: 'demo-2',
-        date: `${monthKey}-10`,
+        date: `${monthKey}-28`,
         description: 'Luz e Internet',
         amount: 130,
         category: 'fixas',
-        paymentMethod: 'Débito',
+        paymentMethod: 'Boleto',
+        status: 'pendente',
         attachment: {
-          name: 'comprovante-luz-internet.svg',
+          name: 'conta-luz-internet.svg',
           mimeType: 'image/svg+xml',
           dataUrl: receiptUrl,
           sizeBytes: receiptUrl.length,
@@ -212,6 +261,7 @@ export function createInitialDemoData(monthKey: string, initialTheme: ThemeKey =
         amount: 290,
         category: 'rotina',
         paymentMethod: 'Débito',
+        status: 'pago',
       },
       {
         id: 'demo-4',
@@ -220,6 +270,7 @@ export function createInitialDemoData(monthKey: string, initialTheme: ThemeKey =
         amount: 120,
         category: 'rotina',
         paymentMethod: 'Pix',
+        status: 'pago',
       },
       {
         id: 'demo-5',
@@ -228,31 +279,39 @@ export function createInitialDemoData(monthKey: string, initialTheme: ThemeKey =
         amount: 115,
         category: 'lazer',
         paymentMethod: 'Pix',
+        status: 'pago',
       },
       {
         id: 'demo-6',
-        date: `${monthKey}-26`,
+        date: `${monthKey}-25`,
         description: 'Passeio de Fim de Semana',
         amount: 65,
         category: 'lazer',
         paymentMethod: 'Dinheiro',
+        status: 'pago',
       },
     ],
     investments: [
       {
         id: 'inv-demo-1',
-        date: `${monthKey}-06`,
-        amount: 120,
-        type: 'Caixinha / Cofrinho',
-        institutionOrGoal: 'Caixinha Nubank - Emergência',
+        date: `${threeMonthsAgo}-10`,
+        amount: 600,
+        type: 'CDB',
+        institutionOrGoal: 'CDB Itaú - Reserva de Emergência',
+        yieldType: 'cdi',
+        yieldPercent: 100,
       },
       {
         id: 'inv-demo-2',
-        date: `${monthKey}-15`,
-        amount: 80,
-        type: 'Tesouro Selic',
-        institutionOrGoal: 'Tesouro Selic - Reserva',
+        date: `${twoMonthsAgo}-12`,
+        amount: 400,
+        type: 'Caixinha / Cofrinho',
+        institutionOrGoal: 'Caixinha Nubank - Objetivos',
+        yieldType: 'cdi',
+        yieldPercent: 100,
       },
     ],
+    categoryRules: {},
+    ignoredRules: [],
   };
 }

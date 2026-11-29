@@ -2,16 +2,21 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
+  EyeOff,
   Palette,
   PiggyBank,
   RotateCcw,
+  Sparkles,
+  Trash2,
   Upload,
   Wallet,
 } from 'lucide-react';
 import React, { useRef, useState } from 'react';
-import { CATEGORIES, THEMES } from '../data/initialData';
-import { CategoryKey, MonthPlan, ThemeKey } from '../types';
+import { CATEGORIES, CATEGORY_MAP, THEMES } from '../data/initialData';
+import { CategoryKey, CategoryRulesMap, MonthPlan, ThemeKey } from '../types';
 import { formatCurrency } from '../utils/format';
 import { CategoryIcon } from './CategoryIcon';
 import { CurrencyInput } from './CurrencyInput';
@@ -21,6 +26,10 @@ interface AjustesViewProps {
   onChangeTheme: (theme: ThemeKey) => void;
   plan: MonthPlan;
   onUpdatePlan: (plan: MonthPlan) => void;
+  categoryRules: CategoryRulesMap;
+  ignoredRules: string[];
+  onRemoveCategoryRule: (key: string) => void;
+  onRemoveIgnoredRule: (key: string) => void;
   onExportBackup: () => void;
   onImportBackup: (file: File) => Promise<{ ok: boolean; message: string }>;
   onResetAll: () => void;
@@ -32,6 +41,10 @@ export function AjustesView({
   onChangeTheme,
   plan,
   onUpdatePlan,
+  categoryRules,
+  ignoredRules,
+  onRemoveCategoryRule,
+  onRemoveIgnoredRule,
   onExportBackup,
   onImportBackup,
   onResetAll,
@@ -39,6 +52,7 @@ export function AjustesView({
 }: AjustesViewProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [showRulesSection, setShowRulesSection] = useState(false);
 
   const totalLimits =
     (plan.limits.fixas || 0) + (plan.limits.rotina || 0) + (plan.limits.lazer || 0);
@@ -47,6 +61,12 @@ export function AjustesView({
   const exceedsSalary = plan.salary > 0 && difference < 0;
   const plannedPct =
     plan.salary > 0 ? Math.min(Math.round((totalPlanned / plan.salary) * 100), 100) : 0;
+
+  const learnedRuleEntries = Object.entries(categoryRules).sort((a, b) =>
+    a[0].localeCompare(b[0])
+  );
+  const sortedIgnored = [...ignoredRules].sort((a, b) => a.localeCompare(b));
+  const totalSavedRules = learnedRuleEntries.length + sortedIgnored.length;
 
   const handleLimitChange = (cat: CategoryKey, value: number) => {
     onUpdatePlan({
@@ -88,9 +108,7 @@ export function AjustesView({
           <Palette className="w-5 h-5 text-accent-soft-ink" />
           <div>
             <h2 className="text-base font-extrabold text-ink">Cor do aplicativo</h2>
-            <p className="text-xs text-ink-muted">
-              Toque para trocar o visual imediatamente
-            </p>
+            <p className="text-xs text-ink-muted">Toque para trocar o visual imediatamente</p>
           </div>
         </div>
 
@@ -207,7 +225,6 @@ export function AjustesView({
           ))}
         </div>
 
-        {/* Validador Visual em Tempo Real */}
         <div
           className={`rounded-2xl p-4 border space-y-2.5 transition ${
             exceedsSalary
@@ -267,12 +284,133 @@ export function AjustesView({
         </div>
       </section>
 
+      {/* Seção recolhível: Regras de Importação (Aprendidas e Ignoradas) */}
+      <section className="bg-card rounded-3xl border border-line shadow-sm overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowRulesSection((v) => !v)}
+          className="w-full flex items-center justify-between gap-3 p-5 sm:p-6 text-left hover:bg-elevated/50 transition"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-base font-extrabold text-ink truncate">
+                Regras de Importação (Aprendidas e Ignoradas)
+              </h2>
+              <p className="text-xs text-ink-muted truncate">
+                Estabelecimentos que o app aprendeu a classificar ou ignorar nos seus extratos
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-xs font-bold bg-subtle text-ink-secondary px-2.5 py-1 rounded-full">
+              {totalSavedRules}
+            </span>
+            {showRulesSection ? (
+              <ChevronUp className="w-5 h-5 text-ink-muted" />
+            ) : (
+              <ChevronDown className="w-5 h-5 text-ink-muted" />
+            )}
+          </div>
+        </button>
+
+        {showRulesSection && (
+          <div className="px-5 sm:px-6 pb-5 sm:pb-6 pt-2 border-t border-line-subtle space-y-5">
+            {/* Regras de Categorias Aprendidas */}
+            <div className="space-y-2.5">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-ink-muted flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-500" />
+                Categorias aprendidas ({learnedRuleEntries.length})
+              </h3>
+
+              {learnedRuleEntries.length === 0 ? (
+                <p className="text-xs text-ink-muted bg-subtle/60 rounded-2xl p-3.5">
+                  Nenhuma regra personalizada ainda. Quando você ajustar a categoria de um item ao
+                  importar um extrato, ela aparecerá aqui automaticamente.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {learnedRuleEntries.map(([key, cat]) => (
+                    <div
+                      key={key}
+                      className="flex items-center justify-between gap-2 rounded-2xl bg-elevated border border-line-subtle px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-extrabold text-ink truncate">{key}</p>
+                        <p className="text-[11px] font-semibold text-accent-soft-ink flex items-center gap-1 mt-0.5">
+                          <CategoryIcon category={cat} className="w-3 h-3" />
+                          {CATEGORY_MAP[cat]?.shortLabel ?? cat}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onRemoveCategoryRule(key);
+                          onNotify(`Regra "${key}" removida.`);
+                        }}
+                        className="p-1.5 rounded-xl text-ink-muted hover:text-rose-500 hover:bg-rose-500/10 transition shrink-0"
+                        aria-label={`Remover regra ${key}`}
+                        title="Excluir regra"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Termos Ignorados Sempre */}
+            <div className="space-y-2.5 pt-2 border-t border-line-subtle">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-ink-muted flex items-center gap-1.5">
+                <EyeOff className="w-3.5 h-3.5 text-amber-500" />
+                Termos marcados como &ldquo;Ignorar sempre&rdquo; ({sortedIgnored.length})
+              </h3>
+
+              {sortedIgnored.length === 0 ? (
+                <p className="text-xs text-ink-muted bg-subtle/60 rounded-2xl p-3.5">
+                  Nenhum termo personalizado ignorado. Aplicações em CDB, resgates e linhas de saldo
+                  já são ignorados nativamente pelo aplicativo.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {sortedIgnored.map((term) => (
+                    <div
+                      key={term}
+                      className="inline-flex items-center gap-2 rounded-xl bg-elevated border border-line-subtle px-3 py-1.5 text-xs font-bold text-ink"
+                    >
+                      <span>{term}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onRemoveIgnoredRule(term);
+                          onNotify(`Termo "${term}" removido dos ignorados.`);
+                        }}
+                        className="text-ink-muted hover:text-rose-500 transition"
+                        aria-label={`Remover ${term} dos ignorados`}
+                        title="Parar de ignorar"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </section>
+
       {/* Backup e Limpeza */}
       <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm space-y-4">
         <div>
           <h2 className="text-base font-extrabold text-ink">Backup e limpeza</h2>
           <p className="text-xs text-ink-muted">
-            Seus gastos, comprovantes e investimentos ficam salvos neste aparelho (IndexedDB).
+            Seus gastos, comprovantes, investimentos e regras ficam salvos neste aparelho
+            (IndexedDB).
           </p>
         </div>
 

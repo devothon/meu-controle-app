@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createInitialDemoData, THEME_MAP } from '../data/initialData';
+import { extractMerchantKey } from '../services/categorizer';
+import {
+  DEFAULT_FALLBACK_RATES,
+  fetchCurrentRates,
+  shouldRefreshRates,
+} from '../services/ratesApi';
 import {
   exportBackupJson,
   loadAppData,
@@ -8,7 +14,16 @@ import {
   readSavedThemeSync,
   saveAppData,
 } from '../services/storage';
-import { AppData, Expense, Investment, MonthPlan, ThemeKey } from '../types';
+import {
+  AppData,
+  CategoryKey,
+  CategoryRulesMap,
+  Expense,
+  Investment,
+  MonthPlan,
+  RatesData,
+  ThemeKey,
+} from '../types';
 import { getCurrentMonthKey } from '../utils/format';
 
 export function useFinanceStore() {
@@ -16,10 +31,10 @@ export function useFinanceStore() {
     createInitialDemoData(getCurrentMonthKey(), readSavedThemeSync())
   );
   const [isLoaded, setIsLoaded] = useState(false);
+  const [isRefreshingRates, setIsRefreshingRates] = useState(false);
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentMonthKey);
   const hydratedRef = useRef(false);
 
-  // Carrega dados do IndexedDB (localforage) na inicialização
   useEffect(() => {
     let active = true;
     loadAppData().then((loaded) => {
@@ -27,13 +42,31 @@ export function useFinanceStore() {
       hydratedRef.current = true;
       setData(loaded);
       setIsLoaded(true);
+
+      if (shouldRefreshRates(loaded.rates)) {
+        setIsRefreshingRates(true);
+        fetchCurrentRates()
+          .then((freshRates) => {
+            if (!active) return;
+            setData((prev) => ({ ...prev, rates: freshRates }));
+          })
+          .catch(() => {
+            if (!active) return;
+            setData((prev) => ({
+              ...prev,
+              rates: prev.rates ?? DEFAULT_FALLBACK_RATES,
+            }));
+          })
+          .finally(() => {
+            if (active) setIsRefreshingRates(false);
+          });
+      }
     });
     return () => {
       active = false;
     };
   }, []);
 
-  // Aplica tema no HTML + atualiza dinamicamente theme-color e status-bar iOS
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', data.theme);
     persistThemeSync(data.theme);
@@ -52,7 +85,6 @@ export function useFinanceStore() {
     }
   }, [data.theme]);
 
-  // Salva automaticamente no IndexedDB após hidratação
   useEffect(() => {
     if (!hydratedRef.current) return;
     void saveAppData(data);
@@ -60,6 +92,37 @@ export function useFinanceStore() {
 
   const setTheme = useCallback((theme: ThemeKey) => {
     setData((prev) => ({ ...prev, theme }));
+  }, []);
+
+  const currentRates: RatesData = data.rates ?? DEFAULT_FALLBACK_RATES;
+
+  const refreshRatesNow = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    setIsRefreshingRates(true);
+    try {
+      const fresh = await fetchCurrentRates();
+      setData((prev) => ({ ...prev, rates: fresh }));
+      return {
+        ok: true,
+        message: `Taxas atualizadas! CDI ${fresh.cdi.toFixed(2).replace('.', ',')}% a.a.`,
+      };
+    } catch {
+      return {
+        ok: false,
+        message: 'Sem conexão no momento. Mantendo a última taxa salva (ou edite manualmente).',
+      };
+    } finally {
+      setIsRefreshingRates(false);
+    }
+  }, []);
+
+  const setManualRates = useCallback((cdi: number, selic: number) => {
+    const manual: RatesData = {
+      cdi: Math.max(0, cdi),
+      selic: Math.max(0, selic),
+      updatedAt: new Date().toISOString(),
+      source: 'manual',
+    };
+    setData((prev) => ({ ...prev, rates: manual }));
   }, []);
 
   const currentPlan: MonthPlan = useMemo(() => {
@@ -93,7 +156,11 @@ export function useFinanceStore() {
 
   const addExpense = useCallback((input: Omit<Expense, 'id'>) => {
     const id = `exp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const newExpense: Expense = { ...input, id };
+    const newExpense: Expense = {
+      ...input,
+      status: input.status ?? 'pago',
+      id,
+    };
     setData((prev) => ({
       ...prev,
       expenses: [newExpense, ...prev.expenses],
@@ -101,10 +168,99 @@ export function useFinanceStore() {
     setSelectedMonth(input.date.slice(0, 7));
   }, []);
 
+  const importExpensesBatch = useCallback(
+    (
+      items: Array<Omit<Expense, 'id'>>,
+      learnedRules: CategoryRulesMap,
+      newIgnoredRules: string[] = []
+    ) => {
+      const now = Date.now();
+      const created: Expense[] = items.map((item, idx) => ({
+        ...item,
+        status: 'pago',
+        id: `imp-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      }));
+
+      setData((prev) => {
+        const mergedIgnored = Array.from(
+          new Set([...(prev.ignoredRules || []), ...newIgnoredRules])
+        );
+        return {
+          ...prev,
+          categoryRules: {
+            ...prev.categoryRules,
+            ...learnedRules,
+          },
+          ignoredRules: mergedIgnored,
+          expenses: [...created, ...prev.expenses],
+        };
+      });
+
+      if (created.length > 0) {
+        const newestDate = created.reduce(
+          (acc, cur) => (cur.date > acc ? cur.date : acc),
+          created[0].date
+        );
+        setSelectedMonth(newestDate.slice(0, 7));
+      }
+    },
+    []
+  );
+
+  const learnCategoryRule = useCallback((description: string, category: CategoryKey) => {
+    const key = extractMerchantKey(description);
+    if (!key) return;
+    setData((prev) => ({
+      ...prev,
+      categoryRules: {
+        ...prev.categoryRules,
+        [key]: category,
+      },
+    }));
+  }, []);
+
+  const removeCategoryRule = useCallback((ruleKey: string) => {
+    setData((prev) => {
+      const next = { ...prev.categoryRules };
+      delete next[ruleKey];
+      return {
+        ...prev,
+        categoryRules: next,
+      };
+    });
+  }, []);
+
+  const addIgnoredRule = useCallback((rawOrKey: string) => {
+    const cleanKey = extractMerchantKey(rawOrKey);
+    if (!cleanKey) return;
+    setData((prev) => ({
+      ...prev,
+      ignoredRules: Array.from(new Set([...(prev.ignoredRules || []), cleanKey])),
+    }));
+  }, []);
+
+  const removeIgnoredRule = useCallback((ruleKey: string) => {
+    setData((prev) => ({
+      ...prev,
+      ignoredRules: (prev.ignoredRules || []).filter((r) => r !== ruleKey),
+    }));
+  }, []);
+
   const updateExpense = useCallback((updated: Expense) => {
     setData((prev) => ({
       ...prev,
-      expenses: prev.expenses.map((item) => (item.id === updated.id ? updated : item)),
+      expenses: prev.expenses.map((item) =>
+        item.id === updated.id ? { ...updated, status: updated.status ?? 'pago' } : item
+      ),
+    }));
+  }, []);
+
+  const markExpenseAsPaid = useCallback((id: string) => {
+    setData((prev) => ({
+      ...prev,
+      expenses: prev.expenses.map((item) =>
+        item.id === id ? { ...item, status: 'pago' } : item
+      ),
     }));
   }, []);
 
@@ -200,14 +356,27 @@ export function useFinanceStore() {
     isLoaded,
     theme: data.theme,
     setTheme,
+    rates: currentRates,
+    isRefreshingRates,
+    refreshRatesNow,
+    setManualRates,
     selectedMonth,
     setSelectedMonth,
     currentPlan,
     monthExpenses,
+    allExpenses: data.expenses,
+    categoryRules: data.categoryRules,
+    ignoredRules: data.ignoredRules || [],
     monthInvestments,
     allInvestments: allInvestmentsSorted,
     addExpense,
+    importExpensesBatch,
+    learnCategoryRule,
+    removeCategoryRule,
+    addIgnoredRule,
+    removeIgnoredRule,
     updateExpense,
+    markExpenseAsPaid,
     deleteExpense,
     addInvestment,
     updateInvestment,

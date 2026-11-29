@@ -16,21 +16,33 @@ import { ExtratoView } from './components/ExtratoView';
 import { InvestimentosView } from './components/InvestimentosView';
 import { ThemeQuickPicker } from './components/ThemeQuickPicker';
 import { useFinanceStore } from './hooks/useFinanceStore';
-import { Expense, TabKey } from './types';
+import { CategoryRulesMap, Expense, TabKey } from './types';
 
 export function App() {
   const {
     data,
     theme,
     setTheme,
+    rates,
+    isRefreshingRates,
+    refreshRatesNow,
+    setManualRates,
     selectedMonth,
     setSelectedMonth,
     currentPlan,
     monthExpenses,
+    allExpenses,
+    categoryRules,
+    ignoredRules,
     monthInvestments,
     allInvestments,
     addExpense,
+    importExpensesBatch,
+    removeCategoryRule,
+    addIgnoredRule,
+    removeIgnoredRule,
     updateExpense,
+    markExpenseAsPaid,
     deleteExpense,
     addInvestment,
     updateInvestment,
@@ -51,7 +63,7 @@ export function App() {
     setToast(msg);
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 3200);
+    }, 3500);
   };
 
   const handleOpenNew = () => {
@@ -70,7 +82,25 @@ export function App() {
       showNotification('Gasto atualizado!');
     } else {
       addExpense(input);
-      showNotification('Gasto salvo com sucesso!');
+      showNotification(
+        input.status === 'pendente' ? 'Conta a pagar anotada!' : 'Gasto salvo com sucesso!'
+      );
+    }
+  };
+
+  const handleImportBatch = (
+    items: Array<Omit<Expense, 'id'>>,
+    learnedRules: CategoryRulesMap,
+    newIgnoredRules: string[]
+  ) => {
+    importExpensesBatch(items, learnedRules, newIgnoredRules);
+    const rulesCount = Object.keys(learnedRules).length;
+    const gastosLabel = `${items.length} ${items.length === 1 ? 'gasto importado' : 'gastos importados'}`;
+    if (rulesCount > 0) {
+      const regrasLabel = `${rulesCount} ${rulesCount === 1 ? 'nova regra aprendida' : 'novas regras aprendidas'}`;
+      showNotification(`${gastosLabel} • ${regrasLabel}`);
+    } else {
+      showNotification(`${gastosLabel} com sucesso!`);
     }
   };
 
@@ -82,7 +112,7 @@ export function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-page text-ink flex flex-col md:flex-row">
+    <div className="min-h-screen bg-page text-ink flex flex-col md:flex-row overflow-x-hidden">
       {/* Barra Lateral (Desktop) */}
       <aside className="hidden md:flex md:w-[272px] md:flex-col md:fixed md:inset-y-0 bg-card border-r border-line p-5 justify-between z-30">
         <div className="space-y-6">
@@ -93,7 +123,7 @@ export function App() {
               </div>
               <div>
                 <span className="text-base font-extrabold tracking-tight text-ink block leading-none">
-                  Meu Controle
+                  Meus Gastos
                 </span>
                 <span className="text-xs text-ink-muted">Simples e sem estresse</span>
               </div>
@@ -138,13 +168,13 @@ export function App() {
             <ThemeQuickPicker theme={theme} onChangeTheme={setTheme} />
           </div>
           <div className="rounded-2xl bg-subtle border border-line p-3.5 text-xs text-ink-muted">
-            <p className="font-bold text-ink-secondary mb-0.5">Comprovantes seguros</p>
-            Fotos e PDFs ficam guardados direto no seu aparelho.
+            <p className="font-bold text-ink-secondary mb-0.5">Tudo no seu aparelho</p>
+            Extratos, comprovantes e investimentos ficam salvos com privacidade.
           </div>
         </div>
       </aside>
 
-      {/* Cabeçalho Mobile Compacto (com safe-area para Dynamic Island / notch) */}
+      {/* Cabeçalho Mobile Compacto */}
       <header className="md:hidden sticky top-0 z-30 bg-page/90 backdrop-blur-md border-b border-line pt-safe">
         <div className="px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -159,16 +189,15 @@ export function App() {
       </header>
 
       {/* Conteúdo Principal */}
-      <main className="flex-1 md:pl-[272px] pb-28 md:pb-14">
+      <main className="flex-1 md:pl-[272px] pb-28 md:pb-14 min-w-0">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 pt-4 sm:pt-6 space-y-4">
-          {/* Banner discreto de dados de exemplo */}
           {data.isDemoData && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-accent-soft border border-line px-4 py-2.5 text-xs sm:text-sm text-ink">
               <div className="flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-accent-soft-ink shrink-0" />
                 <span>
-                  Você está vendo <strong>dados de exemplo</strong> (incluindo 1 comprovante em
-                  Extrato e 2 investimentos).
+                  Você está vendo <strong>dados de exemplo</strong> (incluindo conta a pagar e
+                  rendimento do CDI).
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -213,18 +242,34 @@ export function App() {
               selectedMonth={selectedMonth}
               onChangeMonth={setSelectedMonth}
               expenses={monthExpenses}
+              allExpenses={allExpenses}
+              categoryRules={categoryRules}
+              ignoredRules={ignoredRules}
+              onAddIgnoredRule={(key) => {
+                addIgnoredRule(key);
+                showNotification(`"${key}" será ignorado nas próximas importações.`);
+              }}
               onEditExpense={handleOpenEdit}
+              onMarkAsPaid={(id) => {
+                markExpenseAsPaid(id);
+                showNotification('Conta marcada como paga!');
+              }}
               onDeleteExpense={(id) => {
                 deleteExpense(id);
                 showNotification('Gasto removido.');
               }}
               onOpenNewExpense={handleOpenNew}
+              onImportBatch={handleImportBatch}
             />
           )}
 
           {activeTab === 'investimentos' && (
             <InvestimentosView
               theme={theme}
+              rates={rates}
+              isRefreshingRates={isRefreshingRates}
+              onRefreshRates={refreshRatesNow}
+              onSetManualRates={setManualRates}
               selectedMonth={selectedMonth}
               onChangeMonth={setSelectedMonth}
               investmentGoal={currentPlan.investmentGoal}
@@ -243,6 +288,10 @@ export function App() {
               onChangeTheme={setTheme}
               plan={currentPlan}
               onUpdatePlan={savePlanForMonth}
+              categoryRules={categoryRules}
+              ignoredRules={ignoredRules}
+              onRemoveCategoryRule={removeCategoryRule}
+              onRemoveIgnoredRule={removeIgnoredRule}
               onExportBackup={exportBackup}
               onImportBackup={importBackup}
               onResetAll={clearDemoData}

@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
+  Clock,
   PiggyBank,
   ShoppingBag,
   TrendingDown,
@@ -19,10 +20,18 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { CATEGORIES, THEME_MAP } from '../data/initialData';
-import { CategoryKey, Expense, Investment, MonthPlan, ThemeKey, TrafficStatus } from '../types';
+import { CATEGORIES, PAYMENT_METHODS, THEME_MAP } from '../data/initialData';
+import {
+  CategoryKey,
+  Expense,
+  Investment,
+  MonthPlan,
+  PaymentMethod,
+  ThemeKey,
+  TrafficStatus,
+} from '../types';
 import { formatCurrency, getTrafficStatus } from '../utils/format';
-import { CategoryIcon } from './CategoryIcon';
+import { CategoryIcon, PaymentIcon } from './CategoryIcon';
 import { MonthSelector } from './MonthSelector';
 import { ThemeQuickPicker } from './ThemeQuickPicker';
 
@@ -94,7 +103,7 @@ function CustomDonutTooltip({
         <span>{item.name}</span>
       </div>
       <p className="font-extrabold text-sm text-ink">{formatCurrency(item.value)}</p>
-      <p className="text-ink-muted">{item.pct}% de tudo que saiu no mês</p>
+      <p className="text-ink-muted">{item.pct}% dos gastos do mês</p>
     </div>
   );
 }
@@ -118,7 +127,7 @@ function CustomBarTooltip({
         <strong className="text-ink">{formatCurrency(row.Limite)}</strong>
       </div>
       <div className="flex justify-between gap-4 text-ink-secondary">
-        <span>Já gasto:</span>
+        <span>Já comprometido:</span>
         <strong className="text-ink">{formatCurrency(row.Gasto)}</strong>
       </div>
       <div className="pt-1 border-t border-line-subtle font-bold">
@@ -155,14 +164,28 @@ export function DashboardView({
     rotina: 0,
     lazer: 0,
   };
+  const spentByMethod: Record<PaymentMethod, number> = {
+    Pix: 0,
+    Débito: 0,
+    Dinheiro: 0,
+    Boleto: 0,
+  };
+  let pendingTotal = 0;
+
   for (const item of expenses) {
     spentByCategory[item.category] += item.amount;
+    if (spentByMethod[item.paymentMethod] !== undefined) {
+      spentByMethod[item.paymentMethod] += item.amount;
+    }
+    if (item.status === 'pendente') {
+      pendingTotal += item.amount;
+    }
   }
 
+  // Soma tanto 'pago' quanto 'pendente' para reservar dinheiro das contas que ainda vão vencer
   const totalSpent = spentByCategory.fixas + spentByCategory.rotina + spentByCategory.lazer;
   const investedInMonth = monthInvestments.reduce((acc, inv) => acc + inv.amount, 0);
 
-  // Disponível para gastar = Salário - Meta de Investimento - Total Gasto
   const spendableBudget = Math.max(plan.salary - (plan.investmentGoal || 0), 0);
   const available = plan.salary - (plan.investmentGoal || 0) - totalSpent;
 
@@ -208,6 +231,17 @@ export function DashboardView({
     Gasto: Number(spentByCategory[cat.key].toFixed(2)),
   }));
 
+  const paymentChartData = PAYMENT_METHODS.map((method, idx) => {
+    const val = Number((spentByMethod[method] || 0).toFixed(2));
+    const share = totalSpent > 0 ? Math.round((val / totalSpent) * 100) : 0;
+    return {
+      method,
+      valor: val,
+      share,
+      color: themeMeta.investmentPalette[idx % themeMeta.investmentPalette.length],
+    };
+  });
+
   return (
     <div className="space-y-5">
       {/* Topo: Seletor de Mês + Seletor Rápido de Tema */}
@@ -245,8 +279,17 @@ export function DashboardView({
           </span>
         </div>
 
-        <div className="text-3xl sm:text-5xl font-extrabold tracking-tight my-1.5">
-          {formatCurrency(available)}
+        <div className="flex flex-wrap items-baseline justify-between gap-2 my-1.5">
+          <div className="text-3xl sm:text-5xl font-extrabold tracking-tight">
+            {formatCurrency(available)}
+          </div>
+
+          {pendingTotal > 0 && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-white/15 backdrop-blur-sm px-3 py-1.5 rounded-xl">
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+              Inclui {formatCurrency(pendingTotal)} ainda a pagar
+            </span>
+          )}
         </div>
 
         {/* Barra de progresso geral do mês */}
@@ -301,6 +344,11 @@ export function DashboardView({
           <p className="text-sm sm:text-lg font-extrabold text-ink truncate">
             {formatCurrency(totalSpent)}
           </p>
+          {pendingTotal > 0 && (
+            <p className="text-[11px] font-semibold text-amber-500 truncate mt-0.5">
+              {formatCurrency(pendingTotal)} a pagar
+            </p>
+          )}
         </div>
 
         <button
@@ -430,7 +478,6 @@ export function DashboardView({
           ) : (
             <>
               <div className="relative h-[220px] w-full">
-                {/* Valor total centralizado no meio da rosca */}
                 <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                     Já gasto
@@ -463,7 +510,6 @@ export function DashboardView({
                 </ResponsiveContainer>
               </div>
 
-              {/* Legenda clara com ícone, valor em R$ e % */}
               <div className="space-y-2 pt-3 border-t border-line-subtle">
                 {CATEGORIES.map((cat) => {
                   const val = spentByCategory[cat.key];
@@ -558,11 +604,97 @@ export function DashboardView({
                 className="w-3 h-3 rounded"
                 style={{ backgroundColor: themeMeta.barGastoColor }}
               />
-              Já gasto no mês
+              Já comprometido
             </span>
           </div>
         </div>
       </section>
+
+      {/* Gráfico Visual por Forma de Pagamento (Pix, Débito, Dinheiro, Boleto) */}
+      {totalSpent > 0 && (
+        <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm space-y-4">
+          <div>
+            <h2 className="text-base sm:text-lg font-extrabold text-ink">
+              Como você pagou suas contas
+            </h2>
+            <p className="text-xs sm:text-sm text-ink-muted">
+              Divisão entre Pix, Débito, Dinheiro e Boleto neste mês
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+            <div className="h-[190px] w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={paymentChartData}
+                  layout="vertical"
+                  margin={{ top: 4, right: 16, left: 4, bottom: 4 }}
+                >
+                  <CartesianGrid
+                    strokeDasharray="4 4"
+                    horizontal={false}
+                    stroke="var(--chart-grid)"
+                  />
+                  <XAxis
+                    type="number"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: 'var(--text-muted)', fontSize: 11 }}
+                    tickFormatter={(v: number) => `R$ ${v}`}
+                  />
+                  <YAxis
+                    type="category"
+                    dataKey="method"
+                    width={72}
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: 'var(--text-secondary)', fontSize: 12, fontWeight: 700 }}
+                  />
+                  <Tooltip
+                    formatter={(val: number) => [formatCurrency(val), 'Total no mês']}
+                    cursor={{ fill: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.04)' }}
+                    contentStyle={{
+                      backgroundColor: 'var(--bg-card)',
+                      borderColor: 'var(--border-card)',
+                      borderRadius: '14px',
+                      color: 'var(--text-primary)',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                    }}
+                  />
+                  <Bar dataKey="valor" radius={[0, 8, 8, 0]} maxBarSize={22}>
+                    {paymentChartData.map((entry) => (
+                      <Cell key={entry.method} fill={entry.color} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              {paymentChartData.map((entry) => (
+                <div
+                  key={entry.method}
+                  className="rounded-2xl bg-elevated border border-line-subtle p-3.5 flex flex-col justify-between"
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-ink-secondary">
+                      <PaymentIcon method={entry.method} className="w-4 h-4 text-accent-soft-ink" />
+                      {entry.method}
+                    </span>
+                    <span className="text-[11px] font-bold bg-subtle text-ink-muted px-2 py-0.5 rounded-md">
+                      {entry.share}%
+                    </span>
+                  </div>
+                  <p className="text-sm sm:text-base font-extrabold text-ink">
+                    {formatCurrency(entry.valor)}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
     </div>
   );
 }
