@@ -125,7 +125,13 @@ export const CATEGORY_MAP: Record<CategoryKey, CategoryMeta> = {
   lazer: CATEGORIES[2],
 };
 
-export const PAYMENT_METHODS: PaymentMethod[] = ['Pix', 'Débito', 'Dinheiro', 'Boleto'];
+export const PAYMENT_METHODS: PaymentMethod[] = [
+  'Pix',
+  'Débito',
+  'Crédito',
+  'Dinheiro',
+  'Boleto',
+];
 
 export interface InvestmentShortcut {
   id: string;
@@ -180,8 +186,9 @@ export const INVESTMENT_SHORTCUTS: InvestmentShortcut[] = [
 ];
 
 export const DEFAULT_DEMO_PLAN: MonthPlan = {
-  salary: 1800,
+  salary: 0,
   investmentGoal: 200,
+  budgetMode: 'fixed',
   limits: {
     fixas: 850,
     rotina: 470,
@@ -198,14 +205,14 @@ export function createDemoReceiptBlob(monthKey: string): Blob {
     <rect x="36" y="32" width="448" height="616" rx="24" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="2"/>
     <circle cx="260" cy="96" r="28" fill="#FEF3C7"/>
     <path d="M260 82v16l10 6" stroke="#D97706" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-    <text x="260" y="152" text-anchor="middle" font-family="sans-serif" font-size="20" font-weight="700" fill="#0F172A">Fatura de Luz e Internet</text>
+    <text x="260" y="152" text-anchor="middle" font-family="sans-serif" font-size="20" font-weight="700" fill="#0F172A">Conta de Luz Residencial</text>
     <text x="260" y="178" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#64748B">Exemplo ilustrativo • Vencimento 28/${m}/${y}</text>
     <line x1="68" y1="208" x2="452" y2="208" stroke="#E2E8F0" stroke-dasharray="6 4"/>
-    <text x="260" y="252" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#64748B">VALOR DA CONTA</text>
-    <text x="260" y="294" text-anchor="middle" font-family="sans-serif" font-size="36" font-weight="800" fill="#0F172A">R$ 130,00</text>
+    <text x="260" y="252" text-anchor="middle" font-family="sans-serif" font-size="13" fill="#64748B">VALOR ESTIMADO DA CONTA</text>
+    <text x="260" y="294" text-anchor="middle" font-family="sans-serif" font-size="36" font-weight="800" fill="#0F172A">~R$ 130,00</text>
     <line x1="68" y1="330" x2="452" y2="330" stroke="#E2E8F0" stroke-dasharray="6 4"/>
     <text x="72" y="374" font-family="sans-serif" font-size="13" fill="#64748B">Descrição</text>
-    <text x="448" y="374" text-anchor="end" font-family="sans-serif" font-size="14" font-weight="700" fill="#0F172A">Luz e Internet Residencial</text>
+    <text x="448" y="374" text-anchor="end" font-family="sans-serif" font-size="14" font-weight="700" fill="#0F172A">Conta de Luz</text>
     <text x="72" y="418" font-family="sans-serif" font-size="13" fill="#64748B">Categoria</text>
     <text x="448" y="418" text-anchor="end" font-family="sans-serif" font-size="14" font-weight="600" fill="#0F172A">Contas Fixas</text>
     <text x="72" y="462" font-family="sans-serif" font-size="13" fill="#64748B">Forma prevista</text>
@@ -229,23 +236,27 @@ export function createInitialDemoData(
   const threeMonthsAgo = shiftMonth(monthKey, -3);
   const demoBlob = createDemoReceiptBlob(monthKey);
 
+  const recSalarioId = '11111111-1111-4111-8111-111111111100';
   const recAluguelId = '11111111-1111-4111-8111-111111111101';
   const recLuzId = '11111111-1111-4111-8111-111111111102';
+  const recSpotifyId = '11111111-1111-4111-8111-111111111103';
 
   return {
-    version: 4,
+    version: 5,
     isDemoData: true,
     theme: initialTheme,
     privacyMode: initialPrivacy,
     defaultPlan: {
-      salary: DEFAULT_DEMO_PLAN.salary,
+      salary: 0,
       investmentGoal: DEFAULT_DEMO_PLAN.investmentGoal,
+      budgetMode: 'fixed',
       limits: { ...DEFAULT_DEMO_PLAN.limits },
     },
     monthlyPlans: {
       [monthKey]: {
-        salary: DEFAULT_DEMO_PLAN.salary,
+        salary: 0,
         investmentGoal: DEFAULT_DEMO_PLAN.investmentGoal,
+        budgetMode: 'fixed',
         limits: { ...DEFAULT_DEMO_PLAN.limits },
       },
     },
@@ -258,6 +269,7 @@ export function createInitialDemoData(
         category: 'fixas',
         paymentMethod: 'Pix',
         status: 'pago',
+        isEstimated: false,
         recurringId: recAluguelId,
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -266,18 +278,34 @@ export function createInitialDemoData(
       {
         id: '22222222-2222-4222-8222-222222222202',
         date: `${monthKey}-28`,
-        description: 'Luz e Internet',
+        description: 'Conta de Luz',
         amount: 130,
+        estimatedAmount: 130,
+        isEstimated: true,
         category: 'fixas',
         paymentMethod: 'Boleto',
         status: 'pendente',
         recurringId: recLuzId,
         attachmentMeta: {
           id: DEMO_RECEIPT_ATTACHMENT_ID,
-          name: 'conta-luz-internet.svg',
+          name: 'conta-de-luz.svg',
           mimeType: 'image/svg+xml',
           sizeBytes: demoBlob.size,
         },
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      },
+      {
+        id: '22222222-2222-4222-8222-222222222209',
+        date: `${monthKey}-18`,
+        description: 'Spotify',
+        amount: 21.9,
+        isEstimated: false,
+        category: 'lazer',
+        paymentMethod: 'Pix',
+        status: 'pendente',
+        recurringId: recSpotifyId,
         createdAt: nowIso,
         updatedAt: nowIso,
         deletedAt: null,
@@ -310,7 +338,7 @@ export function createInitialDemoData(
         id: '22222222-2222-4222-8222-222222222205',
         date: `${monthKey}-22`,
         description: 'Cinema e Lanche',
-        amount: 115,
+        amount: 95,
         category: 'lazer',
         paymentMethod: 'Pix',
         status: 'pago',
@@ -322,7 +350,7 @@ export function createInitialDemoData(
         id: '22222222-2222-4222-8222-222222222206',
         date: `${monthKey}-25`,
         description: 'Passeio de Fim de Semana',
-        amount: 65,
+        amount: 63.1,
         category: 'lazer',
         paymentMethod: 'Dinheiro',
         status: 'pago',
@@ -356,8 +384,49 @@ export function createInitialDemoData(
         deletedAt: null,
       },
     ],
-    extraIncomes: [],
+    extraIncomes: [
+      {
+        id: '44444444-4444-4444-8444-444444444401',
+        date: `${monthKey}-05`,
+        description: 'Salário',
+        amount: 1800,
+        status: 'recebido',
+        tag: 'Salário',
+        recurringId: recSalarioId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      },
+      {
+        id: '44444444-4444-4444-8444-444444444402',
+        date: `${prevMonth}-05`,
+        description: 'Salário',
+        amount: 1800,
+        status: 'recebido',
+        tag: 'Salário',
+        recurringId: recSalarioId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      },
+    ],
     recurringExpenses: [
+      {
+        id: recSalarioId,
+        description: 'Salário',
+        amount: 1800,
+        category: 'fixas',
+        paymentMethod: 'Pix',
+        dayOfMonth: 5,
+        active: true,
+        kind: 'income',
+        isVariableAmount: false,
+        matchKeywords: ['SALARIO', 'PAGTO SALARIO'],
+        incomeTag: 'Salário',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      },
       {
         id: recAluguelId,
         description: 'Aluguel / Moradia',
@@ -366,18 +435,39 @@ export function createInitialDemoData(
         paymentMethod: 'Pix',
         dayOfMonth: 5,
         active: true,
+        kind: 'expense',
+        isVariableAmount: false,
+        matchKeywords: ['ALUGUEL'],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      },
+      {
+        id: recSpotifyId,
+        description: 'Spotify',
+        amount: 21.9,
+        category: 'lazer',
+        paymentMethod: 'Pix',
+        dayOfMonth: 18,
+        active: true,
+        kind: 'expense',
+        isVariableAmount: false,
+        matchKeywords: ['SPOTIFY'],
         createdAt: nowIso,
         updatedAt: nowIso,
         deletedAt: null,
       },
       {
         id: recLuzId,
-        description: 'Luz e Internet',
+        description: 'Conta de Luz',
         amount: 130,
         category: 'fixas',
         paymentMethod: 'Boleto',
         dayOfMonth: 28,
         active: true,
+        kind: 'expense',
+        isVariableAmount: true,
+        matchKeywords: ['CEMIG', 'ENERGIA', 'LUZ'],
         createdAt: nowIso,
         updatedAt: nowIso,
         deletedAt: null,

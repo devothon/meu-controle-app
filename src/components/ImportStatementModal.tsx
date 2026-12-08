@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  ArrowUpCircle,
   Check,
   CheckSquare,
   ChevronDown,
@@ -7,6 +8,7 @@ import {
   EyeOff,
   FileSpreadsheet,
   Info,
+  Link2,
   Loader2,
   Sparkles,
   Square,
@@ -14,10 +16,16 @@ import {
   X,
 } from 'lucide-react';
 import React, { useMemo, useRef, useState } from 'react';
-import { NewExpenseInput } from '../hooks/useFinanceStore';
+import {
+  NewExpenseInput,
+  NewExtraIncomeInput,
+  ReconciledExpenseImport,
+  StatementImportBatchPayload,
+} from '../hooks/useFinanceStore';
 import { extractMerchantKey } from '../services/categorizer';
 import {
   parseBankStatementFile,
+  ParsedIncomeStatementItem,
   ParsedStatementItem,
 } from '../services/statementParser';
 import {
@@ -25,25 +33,27 @@ import {
   CategoryRulesMap,
   ConfidenceLevel,
   Expense,
+  ExtraIncome,
+  IncomeTag,
   PaymentMethod,
+  RecurringExpense,
 } from '../types';
-import { formatCurrency } from '../utils/format';
+import { INCOME_TAGS } from '../utils/budgetMath';
+import { formatCurrency, formatDateBR } from '../utils/format';
 import { ImportReviewRow } from './import/ImportReviewRow';
 
 interface ImportStatementModalProps {
   isOpen: boolean;
   existingExpenses: Expense[];
+  existingIncomes?: ExtraIncome[];
+  recurringExpenses?: RecurringExpense[];
   categoryRules: CategoryRulesMap;
   ignoredRules: string[];
   referenceYear: number;
   privacyMode?: boolean;
   onClose: () => void;
   onAddIgnoredRule: (merchantKey: string) => void;
-  onConfirmImport: (
-    items: NewExpenseInput[],
-    learnedRules: CategoryRulesMap,
-    newIgnoredRules: string[]
-  ) => void;
+  onConfirmImportBatch: (payload: StatementImportBatchPayload) => void;
 }
 
 const CONFIDENCE_ORDER: Record<ConfidenceLevel, number> = {
@@ -55,13 +65,15 @@ const CONFIDENCE_ORDER: Record<ConfidenceLevel, number> = {
 export function ImportStatementModal({
   isOpen,
   existingExpenses,
+  existingIncomes = [],
+  recurringExpenses = [],
   categoryRules,
   ignoredRules,
   referenceYear,
   privacyMode = false,
   onClose,
   onAddIgnoredRule,
-  onConfirmImport,
+  onConfirmImportBatch,
 }: ImportStatementModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -69,9 +81,11 @@ export function ImportStatementModal({
   const [error, setError] = useState<string>('');
   const [detectedFormat, setDetectedFormat] = useState<'OFX' | 'CSV' | 'PDF' | null>(null);
   const [items, setItems] = useState<ParsedStatementItem[]>([]);
+  const [incomeItems, setIncomeItems] = useState<ParsedIncomeStatementItem[]>([]);
   const [ignoredDuplicates, setIgnoredDuplicates] = useState<number>(0);
   const [learnedRules, setLearnedRules] = useState<CategoryRulesMap>({});
   const [newIgnoredKeys, setNewIgnoredKeys] = useState<string[]>([]);
+  const [showIncomesSection, setShowIncomesSection] = useState(false);
   const [showIgnoredAccordion, setShowIgnoredAccordion] = useState(false);
   const [hasParsedFile, setHasParsedFile] = useState(false);
 
@@ -79,31 +93,46 @@ export function ImportStatementModal({
     return items
       .filter((it) => !it.autoIgnored)
       .sort((a, b) => {
+        // Mostra conciliações automáticas e itens para revisar logo no topo
+        const aReconcile = a.matchedPendingExpense ? 0 : 1;
+        const bReconcile = b.matchedPendingExpense ? 0 : 1;
+        if (aReconcile !== bReconcile) return aReconcile - bReconcile;
         const diff = CONFIDENCE_ORDER[a.confidence] - CONFIDENCE_ORDER[b.confidence];
         if (diff !== 0) return diff;
         return b.date.localeCompare(a.date);
       });
   }, [items]);
 
-  const ignoredItems = useMemo(
-    () => items.filter((it) => it.autoIgnored),
-    [items]
+  const ignoredItems = useMemo(() => items.filter((it) => it.autoIgnored), [items]);
+
+  const selectedExpenseItems = useMemo(() => items.filter((it) => it.selected), [items]);
+  const selectedIncomeItems = useMemo(
+    () => incomeItems.filter((inc) => inc.selected),
+    [incomeItems]
   );
 
-  const selectedItems = useMemo(
-    () => items.filter((it) => it.selected),
-    [items]
+  const reconciledCount = useMemo(
+    () =>
+      selectedExpenseItems.filter(
+        (it) => it.matchedPendingExpense && it.reconcileEnabled
+      ).length,
+    [selectedExpenseItems]
   );
 
-  const selectedTotal = useMemo(
-    () => selectedItems.reduce((acc, it) => acc + it.amount, 0),
-    [selectedItems]
+  const selectedExpensesTotal = useMemo(
+    () => selectedExpenseItems.reduce((acc, it) => acc + it.amount, 0),
+    [selectedExpenseItems]
   );
 
   const lowConfidenceCount = useMemo(
-    () => activeItems.filter((it) => it.confidence === 'low').length,
+    () =>
+      activeItems.filter(
+        (it) => it.confidence === 'low' && !(it.matchedPendingExpense && it.reconcileEnabled)
+      ).length,
     [activeItems]
   );
+
+  const totalSelectedCount = selectedExpenseItems.length + selectedIncomeItems.length;
 
   if (!isOpen) return null;
 
@@ -112,9 +141,11 @@ export function ImportStatementModal({
     setError('');
     setDetectedFormat(null);
     setItems([]);
+    setIncomeItems([]);
     setIgnoredDuplicates(0);
     setLearnedRules({});
     setNewIgnoredKeys([]);
+    setShowIncomesSection(false);
     setShowIgnoredAccordion(false);
     setHasParsedFile(false);
   };
@@ -137,10 +168,14 @@ export function ImportStatementModal({
         existingExpenses,
         { ...categoryRules, ...learnedRules },
         [...ignoredRules, ...newIgnoredKeys],
-        referenceYear
+        referenceYear,
+        existingIncomes,
+        recurringExpenses
       );
       setDetectedFormat(result.format);
       setItems(result.items);
+      setIncomeItems(result.incomeItems);
+      setShowIncomesSection(result.items.filter((i) => !i.autoIgnored).length === 0 && result.incomeItems.length > 0);
       setIgnoredDuplicates(result.ignoredDuplicates);
       setHasParsedFile(true);
     } catch (err) {
@@ -158,6 +193,14 @@ export function ImportStatementModal({
   const toggleItem = (tempId: string) => {
     setItems((prev) =>
       prev.map((it) => (it.tempId === tempId ? { ...it, selected: !it.selected } : it))
+    );
+  };
+
+  const toggleReconcile = (tempId: string) => {
+    setItems((prev) =>
+      prev.map((it) =>
+        it.tempId === tempId ? { ...it, reconcileEnabled: !it.reconcileEnabled } : it
+      )
     );
   };
 
@@ -223,18 +266,69 @@ export function ImportStatementModal({
     );
   };
 
+  // Manipuladores de Entradas Opcionais
+  const toggleIncomeItem = (tempId: string) => {
+    setIncomeItems((prev) =>
+      prev.map((inc) => (inc.tempId === tempId ? { ...inc, selected: !inc.selected } : inc))
+    );
+  };
+
+  const updateIncomeDescription = (tempId: string, description: string) => {
+    setIncomeItems((prev) =>
+      prev.map((inc) => (inc.tempId === tempId ? { ...inc, description } : inc))
+    );
+  };
+
+  const updateIncomeTag = (tempId: string, tag: IncomeTag) => {
+    setIncomeItems((prev) =>
+      prev.map((inc) => (inc.tempId === tempId ? { ...inc, tag } : inc))
+    );
+  };
+
   const handleConfirm = () => {
-    if (selectedItems.length === 0) return;
-    const toImport: NewExpenseInput[] = selectedItems.map((it) => ({
-      date: it.date,
-      description: it.description.trim() || it.rawDescription,
-      amount: it.amount,
-      category: it.category,
-      paymentMethod: it.paymentMethod,
-      status: 'pago',
-      importHash: it.importHash,
+    if (totalSelectedCount === 0) return;
+
+    const newExpenses: NewExpenseInput[] = [];
+    const reconciledExpenses: ReconciledExpenseImport[] = [];
+
+    for (const it of selectedExpenseItems) {
+      if (it.matchedPendingExpense && it.reconcileEnabled) {
+        reconciledExpenses.push({
+          pendingExpenseId: it.matchedPendingExpense.id,
+          realAmount: it.amount,
+          paidDate: it.date,
+          paymentMethod: it.paymentMethod,
+          importHash: it.importHash,
+        });
+      } else {
+        newExpenses.push({
+          date: it.date,
+          description: it.description.trim() || it.rawDescription,
+          amount: it.amount,
+          category: it.category,
+          paymentMethod: it.paymentMethod,
+          status: 'pago',
+          importHash: it.importHash,
+        });
+      }
+    }
+
+    const newIncomes: NewExtraIncomeInput[] = selectedIncomeItems.map((inc) => ({
+      date: inc.date,
+      description: inc.description.trim() || inc.rawDescription,
+      amount: inc.amount,
+      status: 'recebido',
+      tag: inc.tag,
+      importHash: inc.importHash,
     }));
-    onConfirmImport(toImport, learnedRules, newIgnoredKeys);
+
+    onConfirmImportBatch({
+      newExpenses,
+      reconciledExpenses,
+      newIncomes,
+      learnedRules,
+      newIgnoredRules: newIgnoredKeys,
+    });
     handleClose();
   };
 
@@ -259,7 +353,7 @@ export function ImportStatementModal({
                 Importar Extrato Bancário
               </h2>
               <p className="text-xs text-ink-muted truncate">
-                Classificação automática inteligente com aprendizado local
+                Classificação automática e conciliação inteligente de contas a pagar
               </p>
             </div>
           </div>
@@ -288,10 +382,10 @@ export function ImportStatementModal({
               <div className="flex items-start gap-2.5 rounded-2xl bg-accent-soft/70 border border-line p-3.5 text-xs sm:text-sm text-ink">
                 <Info className="w-4 h-4 text-accent-soft-ink shrink-0 mt-0.5" />
                 <p>
-                  <strong>Dica rápida:</strong> Recomendamos exportar em{' '}
-                  <strong>OFX</strong> ou <strong>CSV</strong> no Itaú para 100% de precisão
-                  (arquivos <strong>PDF</strong> também são aceitos). Aplicações em CDB, resgates e
-                  saldos são separados automaticamente!
+                  <strong>Dica rápida:</strong> Exporte em <strong>OFX</strong> ou{' '}
+                  <strong>CSV</strong> no Itaú para máxima precisão (arquivos{' '}
+                  <strong>PDF</strong> também funcionam). Contas <em>A pagar</em> do mês são
+                  reconhecidas e quitadas sem duplicar!
                 </p>
               </div>
 
@@ -305,7 +399,7 @@ export function ImportStatementModal({
                   <>
                     <Loader2 className="w-9 h-9 animate-spin text-accent-soft-ink" />
                     <p className="text-sm font-bold text-ink">
-                      Lendo extrato, limpando códigos e classificando gastos...
+                      Lendo extrato, conciliando contas pendentes e classificando gastos...
                     </p>
                   </>
                 ) : (
@@ -343,9 +437,15 @@ export function ImportStatementModal({
                     {activeItems.length}{' '}
                     {activeItems.length === 1 ? 'gasto identificado' : 'gastos identificados'}
                   </span>
+                  {reconciledCount > 0 && (
+                    <span className="inline-flex items-center gap-1 text-xs font-extrabold text-emerald-500">
+                      • <Link2 className="w-3.5 h-3.5" /> {reconciledCount}{' '}
+                      {reconciledCount === 1 ? 'conta conciliada' : 'contas conciliadas'}
+                    </span>
+                  )}
                   {lowConfidenceCount > 0 && (
                     <span className="text-xs font-bold text-amber-500">
-                      • {lowConfidenceCount} para revisar no topo
+                      • {lowConfidenceCount} para revisar
                     </span>
                   )}
                 </div>
@@ -383,15 +483,105 @@ export function ImportStatementModal({
                 </div>
               )}
 
-              {activeItems.length === 0 && ignoredItems.length === 0 ? (
+              {/* Seção Opcional: Entradas encontradas no extrato */}
+              {incomeItems.length > 0 && (
+                <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.04] overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setShowIncomesSection((v) => !v)}
+                    className="w-full flex items-center justify-between gap-2 px-4 py-3 text-left text-xs sm:text-sm font-extrabold text-emerald-500 hover:bg-emerald-500/10 transition"
+                  >
+                    <span className="flex items-center gap-2">
+                      <ArrowUpCircle className="w-4 h-4 shrink-0" />
+                      <span>
+                        Entradas encontradas ({incomeItems.length})
+                        {selectedIncomeItems.length > 0
+                          ? ` • ${selectedIncomeItems.length} selecionada(s)`
+                          : ' • toque se quiser importar salário ou Pix recebidos'}
+                      </span>
+                    </span>
+                    {showIncomesSection ? (
+                      <ChevronUp className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 shrink-0" />
+                    )}
+                  </button>
+
+                  {showIncomesSection && (
+                    <div className="p-3.5 pt-2 border-t border-emerald-500/20 space-y-2.5">
+                      <p className="text-[11px] text-ink-muted px-1">
+                        Resgates de CDB, rendimentos e transferências internas já foram filtrados.
+                        Marque apenas as entradas reais que você ainda não anotou no mês:
+                      </p>
+                      {incomeItems.map((inc) => (
+                        <div
+                          key={inc.tempId}
+                          className={`rounded-2xl border p-3 space-y-2 transition ${
+                            inc.selected
+                              ? 'bg-card border-emerald-500/45 shadow-sm'
+                              : 'bg-card/60 border-line-subtle opacity-80'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => toggleIncomeItem(inc.tempId)}
+                              className="inline-flex items-center gap-2 text-xs font-bold text-ink-secondary"
+                            >
+                              {inc.selected ? (
+                                <CheckSquare className="w-4 h-4 text-emerald-500 shrink-0" />
+                              ) : (
+                                <Square className="w-4 h-4 text-ink-muted shrink-0" />
+                              )}
+                              <span>{formatDateBR(inc.date)}</span>
+                            </button>
+
+                            <span className="text-sm font-extrabold text-emerald-500">
+                              +{formatCurrency(inc.amount, privacyMode)}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              value={inc.description}
+                              onChange={(e) =>
+                                updateIncomeDescription(inc.tempId, e.target.value)
+                              }
+                              className="flex-1 rounded-xl bg-subtle border border-line px-3 py-1.5 text-base sm:text-xs font-semibold text-ink focus:outline-none focus:border-emerald-500"
+                            />
+                            <select
+                              value={inc.tag}
+                              onChange={(e) =>
+                                updateIncomeTag(inc.tempId, e.target.value as IncomeTag)
+                              }
+                              className="rounded-xl bg-subtle border border-line px-2.5 py-1.5 text-base sm:text-xs font-bold text-ink focus:outline-none focus:border-emerald-500"
+                            >
+                              {INCOME_TAGS.map((t) => (
+                                <option key={t} value={t}>
+                                  {t}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeItems.length === 0 &&
+              ignoredItems.length === 0 &&
+              incomeItems.length === 0 ? (
                 <div className="text-center py-8 space-y-2">
                   <p className="text-sm font-bold text-ink">
                     Nenhum lançamento novo encontrado neste arquivo.
                   </p>
                   <p className="text-xs text-ink-muted">
                     {ignoredDuplicates > 0
-                      ? 'Todos os gastos deste extrato já tinham sido importados antes!'
-                      : 'Verifique se o arquivo possui saídas/débitos ou tente o formato OFX/CSV.'}
+                      ? 'Todos os itens deste extrato já tinham sido importados antes!'
+                      : 'Verifique se o arquivo possui movimentações ou tente o formato OFX/CSV.'}
                   </p>
                 </div>
               ) : (
@@ -416,9 +606,9 @@ export function ImportStatementModal({
                           </span>
                         </button>
                         <span>
-                          Total selecionado:{' '}
+                          Gastos selecionados:{' '}
                           <strong className="text-ink">
-                            {formatCurrency(selectedTotal, privacyMode)}
+                            {formatCurrency(selectedExpensesTotal, privacyMode)}
                           </strong>
                         </span>
                       </div>
@@ -430,6 +620,7 @@ export function ImportStatementModal({
                             item={item}
                             privacyMode={privacyMode}
                             onToggleSelect={toggleItem}
+                            onToggleReconcile={toggleReconcile}
                             onChangeDescription={updateDescription}
                             onChangeCategory={updateCategoryAndLearn}
                             onChangePaymentMethod={updatePaymentMethod}
@@ -492,17 +683,17 @@ export function ImportStatementModal({
           )}
         </div>
 
-        {hasParsedFile && items.length > 0 && (
+        {hasParsedFile && (items.length > 0 || incomeItems.length > 0) && (
           <div className="px-5 py-4 border-t border-line bg-card">
             <button
               type="button"
-              disabled={selectedItems.length === 0}
+              disabled={totalSelectedCount === 0}
               onClick={handleConfirm}
               className="w-full flex items-center justify-center gap-2 bg-accent hover:bg-accent-hover disabled:opacity-40 text-accent-fg font-bold text-base py-3.5 rounded-2xl shadow-md transition"
             >
               <Check className="w-5 h-5" />
-              Importar {selectedItems.length}{' '}
-              {selectedItems.length === 1 ? 'gasto selecionado' : 'gastos selecionados'}
+              Confirmar importação ({totalSelectedCount}{' '}
+              {totalSelectedCount === 1 ? 'item selecionado' : 'itens selecionados'})
             </button>
           </div>
         )}

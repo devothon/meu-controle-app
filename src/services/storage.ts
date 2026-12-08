@@ -7,19 +7,28 @@ import {
 import {
   AppData,
   AttachmentMeta,
+  BudgetMode,
   CategoryKey,
   CategoryRulesMap,
   Expense,
   ExtraIncome,
+  IncomeStatus,
   Investment,
   MonthPlan,
   RatesData,
   RecurringExpense,
+  RecurringKind,
   ThemeKey,
   YieldType,
 } from '../types';
 import { blobToDataUrl, dataUrlToBlob } from '../utils/attachments';
-import { generateUUID, getCurrentMonthKey } from '../utils/format';
+import { normalizeIncomeTag } from '../utils/budgetMath';
+import {
+  buildDateForMonthDay,
+  ensureValidUUID,
+  generateUUID,
+  getCurrentMonthKey,
+} from '../utils/format';
 import { extractMerchantKey } from './categorizer';
 
 const THEME_LOCAL_KEY = 'meu-controle-theme';
@@ -54,6 +63,7 @@ const KEYS = {
   initializedV2: 'initialized_v2',
   initializedV3: 'initialized_v3',
   initializedV4: 'initialized_v4',
+  initializedV5: 'initialized_v5',
 } as const;
 
 interface StoredConfig {
@@ -79,7 +89,23 @@ type MaybeLegacyInvestment = Omit<Investment, 'createdAt' | 'updatedAt'> & {
   updatedAt?: string;
 };
 
-function normalizePlan(raw: Record<string, unknown>): MonthPlan {
+export interface V5MigrationOutboxDiff {
+  profile: boolean;
+  monthlyPlans: string[];
+  extraIncomes: string[];
+  recurringExpenses: string[];
+}
+
+let pendingV5OutboxDiff: V5MigrationOutboxDiff | null = null;
+
+/** Retorna e limpa o diff da migração v4 -> v5 para enfileirar na outbox caso o usuário esteja logado */
+export function consumePendingV5MigrationOutbox(): V5MigrationOutboxDiff | null {
+  const diff = pendingV5OutboxDiff;
+  pendingV5OutboxDiff = null;
+  return diff;
+}
+
+export function normalizePlan(raw: Record<string, unknown>): MonthPlan {
   const limitsRaw = (raw.limits as Record<string, unknown>) || {};
   const goal =
     typeof raw.investmentGoal === 'number'
@@ -87,9 +113,12 @@ function normalizePlan(raw: Record<string, unknown>): MonthPlan {
       : typeof raw.savingsGoal === 'number'
         ? raw.savingsGoal
         : 0;
+  const budgetMode: BudgetMode = raw.budgetMode === 'percent' ? 'percent' : 'fixed';
+
   return {
     salary: typeof raw.salary === 'number' ? raw.salary : 0,
     investmentGoal: goal,
+    budgetMode,
     limits: {
       fixas: typeof limitsRaw.fixas === 'number' ? limitsRaw.fixas : 0,
       rotina: typeof limitsRaw.rotina === 'number' ? limitsRaw.rotina : 0,
@@ -124,7 +153,7 @@ function normalizeIgnoredRules(raw: unknown): string[] {
   return Array.from(set);
 }
 
-/** Gerenciamento da store dedicada de Blobs de anexos */
+/** Gerenciamento da store dedicada de Blobs de anexos (preservada 100% intacta) */
 export async function saveAttachmentBlob(id: string, blob: Blob): Promise<void> {
   await blobStore.setItem(id, blob);
 }
@@ -158,17 +187,15 @@ export async function clearAllLocalStores(): Promise<void> {
 }
 
 /**
- * Migra um gasto v2/v3 (com Base64 inline ou sem timestamps) para o formato v4
- * movendo o arquivo binário para `anexos_blobs` sem perder nenhum dado.
+ * Migra um gasto legado (v2/v3/v4) para o formato v5 preservando `attachmentMeta.id` e `importHash`.
  */
-async function migrateExpenseToV4(
+async function migrateExpenseToV5(
   raw: MaybeLegacyExpense,
   externalBase64Map?: Record<string, string>
 ): Promise<Expense> {
   const nowIso = new Date().toISOString();
   let attachmentMeta: AttachmentMeta | undefined = raw.attachmentMeta;
 
-  // Caso 1: Legado v2/v3 com `attachment.dataUrl` embutido no gasto
   if (raw.attachment && raw.attachment.dataUrl) {
     const blob = dataUrlToBlob(raw.attachment.dataUrl);
     const attId = attachmentMeta?.id || generateUUID();
@@ -179,9 +206,7 @@ async function migrateExpenseToV4(
       mimeType: blob.type || raw.attachment.mimeType || 'image/jpeg',
       sizeBytes: blob.size,
     };
-  }
-  // Caso 2: Backup v4 com mapa externo `anexosBase64`
-  else if (attachmentMeta && externalBase64Map && externalBase64Map[attachmentMeta.id]) {
+  } else if (attachmentMeta && externalBase64Map && externalBase64Map[attachmentMeta.id]) {
     const blob = dataUrlToBlob(externalBase64Map[attachmentMeta.id]);
     await saveAttachmentBlob(attachmentMeta.id, blob);
     attachmentMeta = {
@@ -190,7 +215,7 @@ async function migrateExpenseToV4(
     };
   }
 
-  const clean: Expense = {
+  return {
     id: raw.id || generateUUID(),
     date: raw.date,
     description: raw.description,
@@ -198,18 +223,24 @@ async function migrateExpenseToV4(
     category: raw.category,
     paymentMethod: raw.paymentMethod,
     status: raw.status === 'pendente' ? 'pendente' : 'pago',
+    isEstimated: Boolean(raw.isEstimated),
+    estimatedAmount:
+      typeof raw.estimatedAmount === 'number' ? raw.estimatedAmount : undefined,
     importHash: raw.importHash,
     recurringId: raw.recurringId,
+    installmentGroupId: raw.installmentGroupId,
+    installmentNumber:
+      typeof raw.installmentNumber === 'number' ? raw.installmentNumber : undefined,
+    installmentTotal:
+      typeof raw.installmentTotal === 'number' ? raw.installmentTotal : undefined,
     attachmentMeta,
     createdAt: raw.createdAt || nowIso,
     updatedAt: raw.updatedAt || nowIso,
     deletedAt: raw.deletedAt ?? null,
   };
-
-  return clean;
 }
 
-function migrateInvestmentToV4(raw: MaybeLegacyInvestment): Investment {
+function migrateInvestmentToV5(raw: MaybeLegacyInvestment): Investment {
   const nowIso = new Date().toISOString();
   const lower = `${raw.type || ''} ${raw.institutionOrGoal || ''}`.toLowerCase();
   let inferredType: YieldType = 'cdi';
@@ -238,32 +269,220 @@ function migrateInvestmentToV4(raw: MaybeLegacyInvestment): Investment {
   };
 }
 
-function migrateExtraIncomeToV4(raw: Partial<ExtraIncome>): ExtraIncome {
+function migrateExtraIncomeToV5(raw: Partial<ExtraIncome>): ExtraIncome {
   const nowIso = new Date().toISOString();
+  const status: IncomeStatus = raw.status === 'previsto' ? 'previsto' : 'recebido';
   return {
     id: raw.id || generateUUID(),
     date: raw.date || `${getCurrentMonthKey()}-01`,
-    description: raw.description || 'Renda extra',
+    description: raw.description || 'Entrada',
     amount: typeof raw.amount === 'number' ? raw.amount : 0,
+    status,
+    tag: normalizeIncomeTag(raw.tag),
+    recurringId: raw.recurringId,
+    importHash: raw.importHash,
     createdAt: raw.createdAt || nowIso,
     updatedAt: raw.updatedAt || nowIso,
     deletedAt: raw.deletedAt ?? null,
   };
 }
 
-function migrateRecurringToV4(raw: Partial<RecurringExpense>): RecurringExpense {
+function migrateRecurringToV5(raw: Partial<RecurringExpense>): RecurringExpense {
   const nowIso = new Date().toISOString();
+  const kind: RecurringKind = raw.kind === 'income' ? 'income' : 'expense';
+  const matchKeywords = Array.isArray(raw.matchKeywords)
+    ? raw.matchKeywords.filter((k): k is string => typeof k === 'string' && k.trim().length > 0)
+    : [];
+
   return {
     id: raw.id || generateUUID(),
-    description: raw.description || 'Conta fixa',
+    description: raw.description || (kind === 'income' ? 'Entrada mensal' : 'Conta fixa'),
     amount: typeof raw.amount === 'number' ? raw.amount : 0,
     category: raw.category ?? 'fixas',
-    paymentMethod: raw.paymentMethod ?? 'Boleto',
+    paymentMethod: raw.paymentMethod ?? (kind === 'income' ? 'Pix' : 'Boleto'),
     dayOfMonth: typeof raw.dayOfMonth === 'number' ? raw.dayOfMonth : 10,
     active: raw.active !== false,
+    kind,
+    isVariableAmount: Boolean(raw.isVariableAmount),
+    matchKeywords,
+    incomeTag:
+      kind === 'income'
+        ? normalizeIncomeTag(raw.incomeTag ?? 'Salário')
+        : raw.incomeTag,
     createdAt: raw.createdAt || nowIso,
     updatedAt: raw.updatedAt || nowIso,
     deletedAt: raw.deletedAt ?? null,
+  };
+}
+
+/**
+ * Migração idempotente v4 -> v5:
+ * Converte `MonthPlan.salary > 0` em lançamentos reais de Entrada (`tag: 'Salário'`, `status: 'recebido'`)
+ * nos meses com movimentação (e no mês atual) + 1 modelo recorrente de entrada `"Salário"`,
+ * zerando `salary` nos planos apenas APÓS criar as entradas para nunca somar em dobro.
+ */
+export function migrateSalaryPlansToIncomesV5(
+  data: AppData,
+  currentMonth: string = getCurrentMonthKey()
+): {
+  data: AppData;
+  changed: boolean;
+  diff: V5MigrationOutboxDiff;
+} {
+  const nowIso = new Date().toISOString();
+  const relevantMonths = new Set<string>([currentMonth]);
+
+  for (const exp of data.expenses) {
+    if (!exp.deletedAt && exp.date.length >= 7) {
+      relevantMonths.add(exp.date.slice(0, 7));
+    }
+  }
+  for (const inc of data.extraIncomes) {
+    if (!inc.deletedAt && inc.date.length >= 7) {
+      relevantMonths.add(inc.date.slice(0, 7));
+    }
+  }
+  for (const [mKey, mPlan] of Object.entries(data.monthlyPlans)) {
+    if (mPlan && mPlan.salary > 0) {
+      relevantMonths.add(mKey);
+    }
+  }
+
+  const nextRecurring = [...data.recurringExpenses];
+  const nextExtraIncomes = [...data.extraIncomes];
+  const newExtraIncomeIds: string[] = [];
+  const newRecurringIds: string[] = [];
+
+  const existingSalaryRecurring = nextRecurring.find(
+    (r) =>
+      !r.deletedAt &&
+      r.kind === 'income' &&
+      (r.incomeTag === 'Salário' || r.description.trim().toLowerCase() === 'salário')
+  );
+
+  const baseDefaultSalary =
+    data.defaultPlan.salary > 0
+      ? data.defaultPlan.salary
+      : data.monthlyPlans[currentMonth]?.salary ?? 0;
+
+  let salaryRecurringId: string | undefined = existingSalaryRecurring?.id;
+
+  if (!existingSalaryRecurring && baseDefaultSalary > 0) {
+    salaryRecurringId = ensureValidUUID('v5-salary-recurring');
+    const recIdx = nextRecurring.findIndex((r) => r.id === salaryRecurringId);
+    const salaryModel: RecurringExpense = {
+      id: salaryRecurringId,
+      description: 'Salário',
+      amount: baseDefaultSalary,
+      category: 'fixas',
+      paymentMethod: 'Pix',
+      dayOfMonth: 5,
+      active: true,
+      kind: 'income',
+      isVariableAmount: false,
+      matchKeywords: ['SALARIO', 'PAGTO SALARIO'],
+      incomeTag: 'Salário',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      deletedAt: null,
+    };
+    if (recIdx >= 0) {
+      nextRecurring[recIdx] = salaryModel;
+    } else {
+      nextRecurring.push(salaryModel);
+    }
+    newRecurringIds.push(salaryRecurringId);
+  }
+
+  for (const mKey of Array.from(relevantMonths).sort()) {
+    const planForMonth = data.monthlyPlans[mKey] ?? data.defaultPlan;
+    const planSalary = planForMonth?.salary ?? 0;
+    if (planSalary <= 0) continue;
+
+    const alreadyHasSalaryInMonth = nextExtraIncomes.some(
+      (inc) =>
+        !inc.deletedAt &&
+        inc.date.slice(0, 7) === mKey &&
+        (inc.tag === 'Salário' || inc.description.trim().toLowerCase() === 'salário')
+    );
+
+    if (!alreadyHasSalaryInMonth) {
+      const deterministicId = ensureValidUUID(`v5-salary-income:${mKey}`);
+      const salaryEntry: ExtraIncome = {
+        id: deterministicId,
+        date: buildDateForMonthDay(mKey, 5),
+        description: 'Salário',
+        amount: planSalary,
+        status: 'recebido',
+        tag: 'Salário',
+        recurringId: salaryRecurringId,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        deletedAt: null,
+      };
+      const existingIdx = nextExtraIncomes.findIndex((i) => i.id === deterministicId);
+      if (existingIdx >= 0) {
+        nextExtraIncomes[existingIdx] = salaryEntry;
+      } else {
+        nextExtraIncomes.push(salaryEntry);
+      }
+      newExtraIncomeIds.push(deterministicId);
+    }
+  }
+
+  // Zera `salary` nos planos apenas APÓS garantir as entradas correspondentes
+  let profileChanged = false;
+  let nextDefaultPlan: MonthPlan = {
+    ...data.defaultPlan,
+    budgetMode: data.defaultPlan.budgetMode ?? 'fixed',
+  };
+  if (nextDefaultPlan.salary > 0) {
+    nextDefaultPlan = { ...nextDefaultPlan, salary: 0 };
+    profileChanged = true;
+  }
+
+  const changedPlanMonths: string[] = [];
+  const nextMonthlyPlans: Record<string, MonthPlan> = {};
+  for (const [mKey, mPlan] of Object.entries(data.monthlyPlans)) {
+    const normalizedMode: BudgetMode = mPlan.budgetMode === 'percent' ? 'percent' : 'fixed';
+    if (mPlan.salary > 0) {
+      nextMonthlyPlans[mKey] = {
+        ...mPlan,
+        salary: 0,
+        budgetMode: normalizedMode,
+      };
+      changedPlanMonths.push(mKey);
+    } else {
+      nextMonthlyPlans[mKey] = {
+        ...mPlan,
+        budgetMode: normalizedMode,
+      };
+    }
+  }
+
+  const changed =
+    profileChanged ||
+    changedPlanMonths.length > 0 ||
+    newExtraIncomeIds.length > 0 ||
+    newRecurringIds.length > 0 ||
+    data.version < 5;
+
+  return {
+    data: {
+      ...data,
+      version: 5,
+      defaultPlan: nextDefaultPlan,
+      monthlyPlans: nextMonthlyPlans,
+      extraIncomes: nextExtraIncomes,
+      recurringExpenses: nextRecurring,
+    },
+    changed,
+    diff: {
+      profile: profileChanged,
+      monthlyPlans: changedPlanMonths,
+      extraIncomes: newExtraIncomeIds,
+      recurringExpenses: newRecurringIds,
+    },
   };
 }
 
@@ -303,7 +522,7 @@ export function persistPrivacySync(privacyMode: boolean): void {
   }
 }
 
-/** Funções de persistência granular no IndexedDB (evitam regravar coleções não alteradas) */
+/** Funções de persistência granular no IndexedDB */
 export async function persistExpenses(expenses: Expense[]): Promise<void> {
   try {
     await dataStore.setItem(KEYS.gastos, expenses);
@@ -418,6 +637,7 @@ export async function saveFullAppData(data: AppData): Promise<void> {
       dataStore.setItem(KEYS.regrasCategoria, data.categoryRules),
       dataStore.setItem(KEYS.regrasIgnoradas, data.ignoredRules),
       dataStore.setItem(KEYS.taxas, data.rates ?? null),
+      dataStore.setItem(KEYS.initializedV5, true),
       dataStore.setItem(KEYS.initializedV4, true),
       dataStore.setItem(KEYS.initializedV3, true),
       dataStore.setItem(KEYS.initializedV2, true),
@@ -433,13 +653,14 @@ export async function loadAppData(): Promise<AppData> {
   const initialPrivacy = readSavedPrivacySync();
 
   try {
-    const [initV4, initV3, initV2] = await Promise.all([
+    const [initV5, initV4, initV3, initV2] = await Promise.all([
+      dataStore.getItem<boolean>(KEYS.initializedV5),
       dataStore.getItem<boolean>(KEYS.initializedV4),
       dataStore.getItem<boolean>(KEYS.initializedV3),
       dataStore.getItem<boolean>(KEYS.initializedV2),
     ]);
 
-    if (initV4 || initV3 || initV2) {
+    if (initV5 || initV4 || initV3 || initV2) {
       const [
         rawExpenses,
         rawExtraIncomes,
@@ -466,8 +687,8 @@ export async function loadAppData(): Promise<AppData> {
         dataStore.getItem<RatesData>(KEYS.taxas),
       ]);
 
-      // Se estava em modo de demonstração antigo (pré-v4), atualiza para os exemplos v4 com Blob real
-      if (!initV4 && isDemoData) {
+      // Se estava apenas com os exemplos de demonstração pré-v5, atualiza para os exemplos v3.1
+      if (!initV5 && isDemoData) {
         const freshDemo = createInitialDemoData(
           currentMonth,
           tema ?? initialTheme,
@@ -483,12 +704,12 @@ export async function loadAppData(): Promise<AppData> {
 
       const migratedExpenses: Expense[] = [];
       for (const exp of rawExpenses ?? []) {
-        migratedExpenses.push(await migrateExpenseToV4(exp));
+        migratedExpenses.push(await migrateExpenseToV5(exp));
       }
 
-      const migratedInvestments = (rawInvestments ?? []).map(migrateInvestmentToV4);
-      const migratedExtraIncomes = (rawExtraIncomes ?? []).map(migrateExtraIncomeToV4);
-      const migratedRecurring = (rawRecurring ?? []).map(migrateRecurringToV4);
+      const migratedInvestments = (rawInvestments ?? []).map(migrateInvestmentToV5);
+      const migratedExtraIncomes = (rawExtraIncomes ?? []).map(migrateExtraIncomeToV5);
+      const migratedRecurring = (rawRecurring ?? []).map(migrateRecurringToV5);
 
       const fallbackDemo = createInitialDemoData(currentMonth, initialTheme, initialPrivacy);
       const rawDefaultPlan = (configuracoes?.defaultPlan ??
@@ -503,8 +724,8 @@ export async function loadAppData(): Promise<AppData> {
         }
       }
 
-      const hydrated: AppData = {
-        version: 4,
+      const preV5: AppData = {
+        version: initV5 ? 5 : 4,
         isDemoData: Boolean(isDemoData),
         theme: tema && ['azul', 'roxo', 'rosa', 'pb'].includes(tema) ? tema : initialTheme,
         privacyMode: typeof privacyMode === 'boolean' ? privacyMode : initialPrivacy,
@@ -519,12 +740,21 @@ export async function loadAppData(): Promise<AppData> {
         rates: taxas ?? undefined,
       };
 
-      // Conclui migração v3 -> v4 removendo Base64 antigo do array de gastos
-      if (!initV4) {
-        await saveFullAppData(hydrated);
+      const v5Migrated = migrateSalaryPlansToIncomesV5(preV5, currentMonth);
+
+      if (!initV4 || !initV5 || v5Migrated.changed) {
+        await saveFullAppData(v5Migrated.data);
+        const hasDiff =
+          v5Migrated.diff.profile ||
+          v5Migrated.diff.monthlyPlans.length > 0 ||
+          v5Migrated.diff.extraIncomes.length > 0 ||
+          v5Migrated.diff.recurringExpenses.length > 0;
+        if (hasDiff && !preV5.isDemoData) {
+          pendingV5OutboxDiff = v5Migrated.diff;
+        }
       }
 
-      return hydrated;
+      return v5Migrated.data;
     }
 
     const demo = createInitialDemoData(currentMonth, initialTheme, initialPrivacy);
@@ -550,7 +780,7 @@ export async function exportBackupJson(data: AppData): Promise<void> {
   }
 
   const payload = {
-    version: 4,
+    version: 5,
     exportedAt: new Date().toISOString(),
     tema: data.theme,
     privacyMode: data.privacyMode,
@@ -606,22 +836,22 @@ export async function parseAndImportBackupFile(
 
     const migratedExpenses: Expense[] = [];
     for (const item of rawExpenses as MaybeLegacyExpense[]) {
-      migratedExpenses.push(await migrateExpenseToV4(item, externalBlobsMap));
+      migratedExpenses.push(await migrateExpenseToV5(item, externalBlobsMap));
     }
 
     const rawInvestments = raw.investments ?? raw.investimentos;
     const migratedInvestments = Array.isArray(rawInvestments)
-      ? (rawInvestments as MaybeLegacyInvestment[]).map(migrateInvestmentToV4)
+      ? (rawInvestments as MaybeLegacyInvestment[]).map(migrateInvestmentToV5)
       : [];
 
     const rawExtras = raw.extraIncomes ?? raw.rendasExtras;
     const migratedExtras = Array.isArray(rawExtras)
-      ? (rawExtras as Partial<ExtraIncome>[]).map(migrateExtraIncomeToV4)
+      ? (rawExtras as Partial<ExtraIncome>[]).map(migrateExtraIncomeToV5)
       : [];
 
     const rawRecurring = raw.recurringExpenses ?? raw.gastosRecorrentes;
     const migratedRecurring = Array.isArray(rawRecurring)
-      ? (rawRecurring as Partial<RecurringExpense>[]).map(migrateRecurringToV4)
+      ? (rawRecurring as Partial<RecurringExpense>[]).map(migrateRecurringToV5)
       : [];
 
     const themeCandidate = String(raw.theme ?? raw.tema ?? 'azul') as ThemeKey;
@@ -640,8 +870,8 @@ export async function parseAndImportBackupFile(
       }
     }
 
-    const importedData: AppData = {
-      version: 4,
+    const preV5Imported: AppData = {
+      version: typeof raw.version === 'number' ? raw.version : 4,
       isDemoData: false,
       theme,
       privacyMode: Boolean(raw.privacyMode),
@@ -656,8 +886,10 @@ export async function parseAndImportBackupFile(
       rates: raw.rates && typeof raw.rates === 'object' ? (raw.rates as RatesData) : undefined,
     };
 
-    await saveFullAppData(importedData);
-    return { ok: true, data: importedData };
+    const migratedV5 = migrateSalaryPlansToIncomesV5(preV5Imported, getCurrentMonthKey());
+
+    await saveFullAppData(migratedV5.data);
+    return { ok: true, data: migratedV5.data };
   } catch {
     return {
       ok: false,

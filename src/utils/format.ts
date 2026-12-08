@@ -44,6 +44,36 @@ export function generateUUID(): string {
   });
 }
 
+const UUID_V4_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** Converte de forma determinística qualquer string/ID legado em um UUID v4 válido */
+export function ensureValidUUID(id: string): string {
+  if (UUID_V4_REGEX.test(id)) return id.toLowerCase();
+
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  let h3 = 0x85ebca6b;
+  let h4 = 0xc2b2ae35;
+  for (let i = 0; i < id.length; i++) {
+    const c = id.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ c, 0x85ebca6b);
+    h3 = Math.imul(h3 ^ c, 0xc2b2ae35);
+    h4 = Math.imul(h4 ^ c, 0x27d4eb2f);
+  }
+  const hex =
+    (h1 >>> 0).toString(16).padStart(8, '0') +
+    (h2 >>> 0).toString(16).padStart(8, '0') +
+    (h3 >>> 0).toString(16).padStart(8, '0') +
+    (h4 >>> 0).toString(16).padStart(8, '0');
+
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(
+    17,
+    20
+  )}-${hex.slice(20, 32)}`;
+}
+
 export function formatCurrency(value: number, privacyMode = false): string {
   if (privacyMode) return MASKED_CURRENCY;
   return brlFormatter.format(Number.isFinite(value) ? value : 0);

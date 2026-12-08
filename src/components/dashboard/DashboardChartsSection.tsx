@@ -314,12 +314,12 @@ export function DashboardChartsSection({
               Como você pagou suas contas
             </h2>
             <p className="text-xs sm:text-sm text-ink-muted">
-              Divisão entre Pix, Débito, Dinheiro e Boleto neste mês
+              Divisão entre Pix, Débito, Crédito, Dinheiro e Boleto neste mês
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
-            <div className="h-[190px] w-full">
+            <div className="h-[225px] w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   data={paymentChartData}

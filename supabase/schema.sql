@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS public.monthly_plans (
   salary numeric NOT NULL DEFAULT 0,
   investment_goal numeric NOT NULL DEFAULT 0,
   limits jsonb NOT NULL DEFAULT '{"fixas":0,"rotina":0,"lazer":0}'::jsonb,
+  budget_mode text NOT NULL DEFAULT 'fixed',
   updated_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (user_id, month_key)
 );
@@ -84,8 +85,13 @@ CREATE TABLE IF NOT EXISTS public.expenses (
   category text NOT NULL,
   payment_method text NOT NULL,
   status text NOT NULL DEFAULT 'pago',
+  is_estimated boolean NOT NULL DEFAULT false,
+  estimated_amount numeric,
   import_hash text,
-  recurring_id text,
+  recurring_id uuid,
+  installment_group_id uuid,
+  installment_number int,
+  installment_total int,
   attachment_meta jsonb,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -119,7 +125,7 @@ CREATE POLICY "expenses_delete_own" ON public.expenses
   FOR DELETE TO authenticated USING ((select auth.uid()) = user_id);
 
 -- -----------------------------------------------------------------------------
--- 4. TABELA: extra_incomes (Rendas Extras Pontuais no Mês)
+-- 4. TABELA: extra_incomes (Entradas do Mês: Salário, Extras, Previstos e Extrato)
 -- -----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.extra_incomes (
   id uuid PRIMARY KEY,
@@ -127,10 +133,18 @@ CREATE TABLE IF NOT EXISTS public.extra_incomes (
   date text NOT NULL,
   description text NOT NULL,
   amount numeric NOT NULL,
+  status text NOT NULL DEFAULT 'recebido',
+  tag text NOT NULL DEFAULT 'Extra',
+  recurring_id uuid,
+  import_hash text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   deleted_at timestamptz
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS extra_incomes_user_import_hash_idx
+  ON public.extra_incomes (user_id, import_hash)
+  WHERE import_hash IS NOT NULL AND deleted_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS extra_incomes_user_updated_idx
   ON public.extra_incomes (user_id, updated_at);
@@ -165,6 +179,10 @@ CREATE TABLE IF NOT EXISTS public.recurring_expenses (
   payment_method text NOT NULL,
   day_of_month int NOT NULL,
   active boolean NOT NULL DEFAULT true,
+  kind text NOT NULL DEFAULT 'expense',
+  is_variable_amount boolean NOT NULL DEFAULT false,
+  match_keywords jsonb NOT NULL DEFAULT '[]'::jsonb,
+  income_tag text,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   deleted_at timestamptz

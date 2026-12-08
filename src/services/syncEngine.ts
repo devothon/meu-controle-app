@@ -2,24 +2,33 @@ import localforage from 'localforage';
 import {
   AppData,
   AttachmentMeta,
+  BudgetMode,
   CategoryKey,
   CategoryRulesMap,
   Expense,
   ExtraIncome,
+  IncomeStatus,
   Investment,
   MonthPlan,
   PaymentMethod,
   RecurringExpense,
+  RecurringKind,
   ThemeKey,
   YieldType,
 } from '../types';
+import { normalizeIncomeTag } from '../utils/budgetMath';
+import { ensureValidUUID, getCurrentMonthKey } from '../utils/format';
 import {
   getAttachmentBlob,
   getAttachmentBlobUrl,
+  migrateSalaryPlansToIncomesV5,
+  normalizePlan,
   saveAttachmentBlob,
   saveFullAppData,
 } from './storage';
 import { supabase } from './supabase';
+
+export { ensureValidUUID };
 
 const syncMetaStore = localforage.createInstance({
   name: 'meu-controle-app',
@@ -52,37 +61,7 @@ const EMPTY_OUTBOX: SyncOutbox = {
   deletedRules: [],
 };
 
-const UUID_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-/** Converte de forma determinística qualquer ID legado em um UUID v4 válido para o PostgreSQL */
-export function ensureValidUUID(id: string): string {
-  if (UUID_REGEX.test(id)) return id.toLowerCase();
-
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  let h3 = 0x85ebca6b;
-  let h4 = 0xc2b2ae35;
-  for (let i = 0; i < id.length; i++) {
-    const c = id.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 0x01000193);
-    h2 = Math.imul(h2 ^ c, 0x85ebca6b);
-    h3 = Math.imul(h3 ^ c, 0xc2b2ae35);
-    h4 = Math.imul(h4 ^ c, 0x27d4eb2f);
-  }
-  const hex =
-    (h1 >>> 0).toString(16).padStart(8, '0') +
-    (h2 >>> 0).toString(16).padStart(8, '0') +
-    (h3 >>> 0).toString(16).padStart(8, '0') +
-    (h4 >>> 0).toString(16).padStart(8, '0');
-
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(
-    17,
-    20
-  )}-${hex.slice(20, 32)}`;
-}
-
-/** Normaliza todos os IDs locais para UUID v4 antes de migrar para o Supabase */
+/** Normaliza todos os IDs locais para UUID v4 antes de sincronizar com o Supabase (preservando attachmentMeta.id) */
 export function normalizeDataIdsForCloud(data: AppData): AppData {
   const recurringIdMap = new Map<string, string>();
   const recurringExpenses = data.recurringExpenses.map((rec) => {
@@ -97,14 +76,17 @@ export function normalizeDataIdsForCloud(data: AppData): AppData {
     recurringId: exp.recurringId
       ? recurringIdMap.get(exp.recurringId) ?? ensureValidUUID(exp.recurringId)
       : undefined,
-    attachmentMeta: exp.attachmentMeta
-      ? { ...exp.attachmentMeta, id: ensureValidUUID(exp.attachmentMeta.id) }
+    installmentGroupId: exp.installmentGroupId
+      ? ensureValidUUID(exp.installmentGroupId)
       : undefined,
   }));
 
   const extraIncomes = data.extraIncomes.map((inc) => ({
     ...inc,
     id: ensureValidUUID(inc.id),
+    recurringId: inc.recurringId
+      ? recurringIdMap.get(inc.recurringId) ?? ensureValidUUID(inc.recurringId)
+      : undefined,
   }));
 
   const investments = data.investments.map((inv) => ({
@@ -289,6 +271,16 @@ async function uploadPendingReceiptIfNeeded(
   };
 }
 
+function isMissingColumnError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { code?: string; message?: string };
+  return (
+    e.code === 'PGRST204' ||
+    e.code === '42703' ||
+    Boolean(e.message && /column .* (does not exist|schema cache)/i.test(e.message))
+  );
+}
+
 function isNewerOrEqual(remoteIso: string, localIso?: string): boolean {
   if (!localIso) return true;
   const r = Date.parse(remoteIso);
@@ -363,6 +355,7 @@ export async function synchronizeWithCloud(
             salary: p.salary,
             investment_goal: p.investmentGoal,
             limits: p.limits,
+            budget_mode: p.budgetMode ?? 'fixed',
             updated_at: syncStartedIso,
           };
         });
@@ -371,7 +364,17 @@ export async function synchronizeWithCloud(
         const { error } = await supabase
           .from('monthly_plans')
           .upsert(planRows, { onConflict: 'user_id,month_key' });
-        if (error) throw error;
+        if (error) {
+          if (isMissingColumnError(error)) {
+            const legacyPlanRows = planRows.map(({ budget_mode: _bm, ...rest }) => rest);
+            const { error: retryErr } = await supabase
+              .from('monthly_plans')
+              .upsert(legacyPlanRows, { onConflict: 'user_id,month_key' });
+            if (retryErr) throw retryErr;
+          } else {
+            throw error;
+          }
+        }
       }
     }
 
@@ -391,7 +394,6 @@ export async function synchronizeWithCloud(
       }
       workingData = { ...workingData, expenses: updatedExpensesList };
 
-      // Evita colisão no índice único parcial (user_id, import_hash) caso outro aparelho já tenha importado o mesmo extrato
       const hashesToCheck = dirtyExpensesToPush
         .filter((e) => e.importHash && !e.deletedAt)
         .map((e) => e.importHash as string);
@@ -427,8 +429,16 @@ export async function synchronizeWithCloud(
           category: exp.category,
           payment_method: exp.paymentMethod,
           status: exp.status ?? 'pago',
+          is_estimated: Boolean(exp.isEstimated),
+          estimated_amount:
+            typeof exp.estimatedAmount === 'number' ? exp.estimatedAmount : null,
           import_hash: exp.importHash ?? null,
           recurring_id: exp.recurringId ?? null,
+          installment_group_id: exp.installmentGroupId ?? null,
+          installment_number:
+            typeof exp.installmentNumber === 'number' ? exp.installmentNumber : null,
+          installment_total:
+            typeof exp.installmentTotal === 'number' ? exp.installmentTotal : null,
           attachment_meta: exp.attachmentMeta ?? null,
           created_at: exp.createdAt,
           updated_at: exp.updatedAt,
@@ -439,20 +449,74 @@ export async function synchronizeWithCloud(
         const { error } = await supabase
           .from('expenses')
           .upsert(safeRows, { onConflict: 'id' });
-        if (error) throw error;
+        if (error) {
+          if (isMissingColumnError(error)) {
+            const legacyRows = safeRows.map(
+              ({
+                is_estimated: _ie,
+                estimated_amount: _ea,
+                installment_group_id: _ig,
+                installment_number: _in,
+                installment_total: _it,
+                ...rest
+              }) => rest
+            );
+            const { error: retryErr } = await supabase
+              .from('expenses')
+              .upsert(legacyRows, { onConflict: 'id' });
+            if (retryErr) throw retryErr;
+          } else {
+            throw error;
+          }
+        }
       }
     }
 
     if (outbox.extraIncomes.length > 0) {
       const dirtySet = new Set(outbox.extraIncomes.map(ensureValidUUID));
-      const rows = workingData.extraIncomes
-        .filter((inc) => dirtySet.has(inc.id))
+      const dirtyIncomesToPush = workingData.extraIncomes.filter((inc) =>
+        dirtySet.has(inc.id)
+      );
+
+      // Protege contra colisão no índice único parcial extra_incomes_user_import_hash_idx
+      const incomeHashesToCheck = dirtyIncomesToPush
+        .filter((inc) => inc.importHash && !inc.deletedAt)
+        .map((inc) => inc.importHash as string);
+
+      const serverIncomeHashToId = new Map<string, string>();
+      if (incomeHashesToCheck.length > 0) {
+        const { data: existingIncRows, error: hashQueryErr } = await supabase
+          .from('extra_incomes')
+          .select('id, import_hash')
+          .eq('user_id', userId)
+          .is('deleted_at', null)
+          .in('import_hash', incomeHashesToCheck);
+
+        if (!hashQueryErr) {
+          for (const row of existingIncRows ?? []) {
+            if (row.import_hash && row.id) {
+              serverIncomeHashToId.set(String(row.import_hash), String(row.id));
+            }
+          }
+        }
+      }
+
+      const rows = dirtyIncomesToPush
+        .filter((inc) => {
+          if (!inc.importHash || inc.deletedAt) return true;
+          const existingServerId = serverIncomeHashToId.get(inc.importHash);
+          return !existingServerId || existingServerId === inc.id;
+        })
         .map((inc) => ({
           id: inc.id,
           user_id: userId,
           date: inc.date,
           description: inc.description,
           amount: inc.amount,
+          status: inc.status ?? 'recebido',
+          tag: inc.tag ?? 'Extra',
+          recurring_id: inc.recurringId ?? null,
+          import_hash: inc.importHash ?? null,
           created_at: inc.createdAt,
           updated_at: inc.updatedAt,
           deleted_at: inc.deletedAt ?? null,
@@ -462,7 +526,25 @@ export async function synchronizeWithCloud(
         const { error } = await supabase
           .from('extra_incomes')
           .upsert(rows, { onConflict: 'id' });
-        if (error) throw error;
+        if (error) {
+          if (isMissingColumnError(error)) {
+            const legacyRows = rows.map(
+              ({
+                status: _s,
+                tag: _t,
+                recurring_id: _rid,
+                import_hash: _ih,
+                ...rest
+              }) => rest
+            );
+            const { error: retryErr } = await supabase
+              .from('extra_incomes')
+              .upsert(legacyRows, { onConflict: 'id' });
+            if (retryErr) throw retryErr;
+          } else {
+            throw error;
+          }
+        }
       }
     }
 
@@ -479,6 +561,10 @@ export async function synchronizeWithCloud(
           payment_method: rec.paymentMethod,
           day_of_month: rec.dayOfMonth,
           active: rec.active,
+          kind: rec.kind ?? 'expense',
+          is_variable_amount: Boolean(rec.isVariableAmount),
+          match_keywords: rec.matchKeywords ?? [],
+          income_tag: rec.incomeTag ?? null,
           created_at: rec.createdAt,
           updated_at: rec.updatedAt,
           deleted_at: rec.deletedAt ?? null,
@@ -488,7 +574,25 @@ export async function synchronizeWithCloud(
         const { error } = await supabase
           .from('recurring_expenses')
           .upsert(rows, { onConflict: 'id' });
-        if (error) throw error;
+        if (error) {
+          if (isMissingColumnError(error)) {
+            const legacyRows = rows.map(
+              ({
+                kind: _k,
+                is_variable_amount: _iv,
+                match_keywords: _mk,
+                income_tag: _it,
+                ...rest
+              }) => rest
+            );
+            const { error: retryErr } = await supabase
+              .from('recurring_expenses')
+              .upsert(legacyRows, { onConflict: 'id' });
+            if (retryErr) throw retryErr;
+          } else {
+            throw error;
+          }
+        }
       }
     }
 
@@ -584,7 +688,6 @@ export async function synchronizeWithCloud(
     const lastSyncedKey = `last_synced_at:${userId}`;
     const lastSyncedAt = await syncMetaStore.getItem<string>(lastSyncedKey);
 
-    // Janela de segurança de 10s contra diferença de relógio entre dispositivos
     const sinceIso = lastSyncedAt
       ? new Date(Math.max(0, Date.parse(lastSyncedAt) - 10000)).toISOString()
       : null;
@@ -620,13 +723,13 @@ export async function synchronizeWithCloud(
     if (profileRes.data && profileRes.data.length > 0) {
       const prof = profileRes.data[0] as {
         theme?: string;
-        default_plan?: MonthPlan;
+        default_plan?: Record<string, unknown>;
       };
       if (prof.theme && ['azul', 'roxo', 'rosa', 'pb'].includes(prof.theme)) {
         mergedTheme = prof.theme as ThemeKey;
       }
       if (prof.default_plan && typeof prof.default_plan === 'object') {
-        mergedDefaultPlan = prof.default_plan;
+        mergedDefaultPlan = normalizePlan(prof.default_plan);
       }
     }
 
@@ -637,10 +740,13 @@ export async function synchronizeWithCloud(
         salary: number;
         investment_goal: number;
         limits: Record<CategoryKey, number>;
+        budget_mode?: string;
       };
+      const budgetMode: BudgetMode = r.budget_mode === 'percent' ? 'percent' : 'fixed';
       mergedMonthlyPlans[r.month_key] = {
         salary: Number(r.salary) || 0,
         investmentGoal: Number(r.investment_goal) || 0,
+        budgetMode,
         limits: {
           fixas: Number(r.limits?.fixas) || 0,
           rotina: Number(r.limits?.rotina) || 0,
@@ -657,8 +763,20 @@ export async function synchronizeWithCloud(
       category: row.category as CategoryKey,
       paymentMethod: row.payment_method as PaymentMethod,
       status: row.status === 'pendente' ? 'pendente' : 'pago',
+      isEstimated: Boolean(row.is_estimated),
+      estimatedAmount:
+        row.estimated_amount != null && row.estimated_amount !== ''
+          ? Number(row.estimated_amount)
+          : undefined,
       importHash: row.import_hash ? String(row.import_hash) : undefined,
       recurringId: row.recurring_id ? String(row.recurring_id) : undefined,
+      installmentGroupId: row.installment_group_id
+        ? String(row.installment_group_id)
+        : undefined,
+      installmentNumber:
+        row.installment_number != null ? Number(row.installment_number) : undefined,
+      installmentTotal:
+        row.installment_total != null ? Number(row.installment_total) : undefined,
       attachmentMeta: row.attachment_meta
         ? (row.attachment_meta as AttachmentMeta)
         : undefined,
@@ -667,7 +785,6 @@ export async function synchronizeWithCloud(
       deletedAt: row.deleted_at ? String(row.deleted_at) : null,
     }));
 
-    // Deduplicação extra por importHash caso um mesmo extrato estivesse na nuvem com outro UUID
     const remoteActiveHashes = new Set(
       remoteExpenses
         .filter((e) => e.importHash && !e.deletedAt)
@@ -676,7 +793,11 @@ export async function synchronizeWithCloud(
     const remoteIds = new Set(remoteExpenses.map((e) => e.id));
     const filteredLocalExpenses = workingData.expenses.filter((localExp) => {
       if (remoteIds.has(localExp.id)) return true;
-      if (localExp.importHash && !localExp.deletedAt && remoteActiveHashes.has(localExp.importHash)) {
+      if (
+        localExp.importHash &&
+        !localExp.deletedAt &&
+        remoteActiveHashes.has(localExp.importHash)
+      ) {
         return false;
       }
       return true;
@@ -684,29 +805,70 @@ export async function synchronizeWithCloud(
 
     const mergedExpenses = mergeRecordsLWW(filteredLocalExpenses, remoteExpenses);
 
-    const remoteExtras: ExtraIncome[] = (extrasRes.data ?? []).map((row) => ({
-      id: String(row.id),
-      date: String(row.date),
-      description: String(row.description),
-      amount: Number(row.amount),
-      createdAt: String(row.created_at),
-      updatedAt: String(row.updated_at),
-      deletedAt: row.deleted_at ? String(row.deleted_at) : null,
-    }));
-    const mergedExtras = mergeRecordsLWW(workingData.extraIncomes, remoteExtras);
+    const remoteExtras: ExtraIncome[] = (extrasRes.data ?? []).map((row) => {
+      const status: IncomeStatus = row.status === 'previsto' ? 'previsto' : 'recebido';
+      return {
+        id: String(row.id),
+        date: String(row.date),
+        description: String(row.description),
+        amount: Number(row.amount),
+        status,
+        tag: normalizeIncomeTag(row.tag),
+        recurringId: row.recurring_id ? String(row.recurring_id) : undefined,
+        importHash: row.import_hash ? String(row.import_hash) : undefined,
+        createdAt: String(row.created_at),
+        updatedAt: String(row.updated_at),
+        deletedAt: row.deleted_at ? String(row.deleted_at) : null,
+      };
+    });
 
-    const remoteRecurring: RecurringExpense[] = (recurringRes.data ?? []).map((row) => ({
-      id: String(row.id),
-      description: String(row.description),
-      amount: Number(row.amount),
-      category: row.category as CategoryKey,
-      paymentMethod: row.payment_method as PaymentMethod,
-      dayOfMonth: Number(row.day_of_month) || 10,
-      active: Boolean(row.active),
-      createdAt: String(row.created_at),
-      updatedAt: String(row.updated_at),
-      deletedAt: row.deleted_at ? String(row.deleted_at) : null,
-    }));
+    const remoteIncomeHashes = new Set(
+      remoteExtras
+        .filter((inc) => inc.importHash && !inc.deletedAt)
+        .map((inc) => inc.importHash as string)
+    );
+    const remoteIncomeIds = new Set(remoteExtras.map((inc) => inc.id));
+    const filteredLocalIncomes = workingData.extraIncomes.filter((localInc) => {
+      if (remoteIncomeIds.has(localInc.id)) return true;
+      if (
+        localInc.importHash &&
+        !localInc.deletedAt &&
+        remoteIncomeHashes.has(localInc.importHash)
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    const mergedExtras = mergeRecordsLWW(filteredLocalIncomes, remoteExtras);
+
+    const remoteRecurring: RecurringExpense[] = (recurringRes.data ?? []).map((row) => {
+      const kind: RecurringKind = row.kind === 'income' ? 'income' : 'expense';
+      const matchKeywords = Array.isArray(row.match_keywords)
+        ? row.match_keywords.filter((k: unknown): k is string => typeof k === 'string')
+        : [];
+      return {
+        id: String(row.id),
+        description: String(row.description),
+        amount: Number(row.amount),
+        category: row.category as CategoryKey,
+        paymentMethod: row.payment_method as PaymentMethod,
+        dayOfMonth: Number(row.day_of_month) || 10,
+        active: Boolean(row.active),
+        kind,
+        isVariableAmount: Boolean(row.is_variable_amount),
+        matchKeywords,
+        incomeTag:
+          kind === 'income'
+            ? normalizeIncomeTag(row.income_tag ?? 'Salário')
+            : row.income_tag
+              ? normalizeIncomeTag(row.income_tag)
+              : undefined,
+        createdAt: String(row.created_at),
+        updatedAt: String(row.updated_at),
+        deletedAt: row.deleted_at ? String(row.deleted_at) : null,
+      };
+    });
     const mergedRecurring = mergeRecordsLWW(workingData.recurringExpenses, remoteRecurring);
 
     const remoteInvestments: Investment[] = (investmentsRes.data ?? []).map((row) => ({
@@ -745,8 +907,9 @@ export async function synchronizeWithCloud(
       }
     }
 
-    const consolidated: AppData = {
+    const preConsolidated: AppData = {
       ...workingData,
+      version: 5,
       isDemoData: false,
       theme: mergedTheme,
       defaultPlan: mergedDefaultPlan,
@@ -759,10 +922,28 @@ export async function synchronizeWithCloud(
       ignoredRules: Array.from(mergedIgnoredSet),
     };
 
-    await saveFullAppData(consolidated);
+    // Caso a conta na nuvem ainda tivesse planos v4 com `salary > 0`, migra de forma determinística
+    const postPullMigrated = migrateSalaryPlansToIncomesV5(
+      preConsolidated,
+      getCurrentMonthKey()
+    );
+
+    if (postPullMigrated.changed) {
+      const d = postPullMigrated.diff;
+      if (
+        d.profile ||
+        d.monthlyPlans.length > 0 ||
+        d.extraIncomes.length > 0 ||
+        d.recurringExpenses.length > 0
+      ) {
+        await markOutboxDirty(d);
+      }
+    }
+
+    await saveFullAppData(postPullMigrated.data);
     await syncMetaStore.setItem(lastSyncedKey, syncStartedIso);
 
-    return { ok: true, data: consolidated };
+    return { ok: true, data: postPullMigrated.data };
   } catch (err) {
     return {
       ok: false,

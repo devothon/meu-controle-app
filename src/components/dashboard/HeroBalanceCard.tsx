@@ -21,6 +21,7 @@ interface HeroBalanceCardProps {
   spendableBudget: number;
   totalSpent: number;
   pendingTotal: number;
+  predictedIncomeTotal?: number;
   extraInvestedAboveGoal: number;
   prevMonthSameDaySpent: number;
   currentMonthComparisonSpent: number;
@@ -34,6 +35,7 @@ export function HeroBalanceCard({
   spendableBudget,
   totalSpent,
   pendingTotal,
+  predictedIncomeTotal = 0,
   extraInvestedAboveGoal,
   prevMonthSameDaySpent,
   currentMonthComparisonSpent,
@@ -64,7 +66,8 @@ export function HeroBalanceCard({
 
   let friendlyStatus = 'Tudo sob controle! Seu dinheiro está indo exatamente como planejado.';
   if (!hasSalaryConfigured && totalSpent === 0) {
-    friendlyStatus = 'Vá em Ajustes para informar seu salário e ver quanto pode gastar no mês.';
+    friendlyStatus =
+      'Toque em "+ Entrada" abaixo para anotar quanto entrou neste mês e ver seu saldo livre.';
   } else if (available < 0) {
     friendlyStatus = `Atenção: você passou ${formatCurrency(
       Math.abs(available),
@@ -74,7 +77,6 @@ export function HeroBalanceCard({
     friendlyStatus = 'Cuidado: você já usou mais de 80% do valor livre do mês. Vá com calma!';
   }
 
-  // Comparativo silencioso com o mesmo dia do mês anterior
   let paceComparisonLabel: string | null = null;
   let paceIsBetter = true;
   if (prevMonthSameDaySpent > 0 && !privacyMode) {
@@ -127,12 +129,20 @@ export function HeroBalanceCard({
           {formatCurrency(available, privacyMode)}
         </div>
 
-        {pendingTotal > 0 && (
-          <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-white/15 backdrop-blur-sm px-3 py-1.5 rounded-xl">
-            <Clock className="w-3.5 h-3.5 shrink-0" />
-            Inclui {formatCurrency(pendingTotal, privacyMode)} ainda a pagar
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {pendingTotal > 0 && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-white/15 backdrop-blur-sm px-3 py-1.5 rounded-xl">
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+              Desconta {formatCurrency(pendingTotal, privacyMode)} ainda a pagar
+            </span>
+          )}
+          {predictedIncomeTotal > 0 && (
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-white/15 backdrop-blur-sm px-3 py-1.5 rounded-xl">
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+              Inclui {formatCurrency(predictedIncomeTotal, privacyMode)} previsto
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Orçamento Diário ("Quanto posso gastar hoje") no mês atual */}
@@ -157,7 +167,6 @@ export function HeroBalanceCard({
         </div>
       )}
 
-      {/* Nota positiva quando o usuário investiu acima da meta no mês */}
       {extraInvestedAboveGoal > 0 && (
         <div className="inline-flex items-center gap-2 text-xs font-bold bg-emerald-400/20 border border-white/20 px-3 py-1.5 rounded-xl">
           <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -168,7 +177,6 @@ export function HeroBalanceCard({
         </div>
       )}
 
-      {/* Barra de progresso geral do mês */}
       <div className="space-y-1.5 pt-0.5">
         <div className="flex items-center justify-between text-xs font-semibold opacity-90">
           <span>Uso do dinheiro livre no mês</span>
@@ -191,7 +199,6 @@ export function HeroBalanceCard({
         </div>
       </div>
 
-      {/* Frase amigável + Pílula silenciosa de comparativo com mês anterior */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
         <p className="text-sm sm:text-base font-medium opacity-95 leading-snug">{friendlyStatus}</p>
 

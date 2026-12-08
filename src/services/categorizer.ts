@@ -465,6 +465,7 @@ export function categorizeDescription(
 export function inferPaymentMethod(rawDescription: string): PaymentMethod {
   const wordTarget = toWordBoundaryTarget(rawDescription);
   if (/\bPIX\b/.test(wordTarget)) return 'Pix';
+  if (/\b(?:CREDITO|CARTAO\s+CRED|PARC\s+\d{1,2})\b/.test(wordTarget)) return 'Crédito';
   if (
     /\b(?:BOLETO|PAG\s+TITULO|PAGAMENTO\s+TITULO|PAGAMENTO\s+DE\s+BOLETO|PAGAMENTO\s+BOLETO|PAGTO\s+COBRANCA|INT\s+PAG\s+TIT|TITULO|DARF|IPVA|IPTU|FATURA)\b/.test(
       wordTarget

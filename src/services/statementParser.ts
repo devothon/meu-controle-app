@@ -3,8 +3,15 @@ import {
   CategoryRulesMap,
   ConfidenceLevel,
   Expense,
+  ExtraIncome,
+  IncomeTag,
   PaymentMethod,
+  RecurringExpense,
 } from '../types';
+import {
+  findMatchingPendingExpense,
+  inferIncomeTagFromDescription,
+} from '../utils/budgetMath';
 import {
   categorizeExpense,
   checkIgnoredMovement,
@@ -13,6 +20,13 @@ import {
   normalizeDescription,
   prettifyBankDescription,
 } from './categorizer';
+
+export interface MatchedPendingSummary {
+  id: string;
+  description: string;
+  currentAmount: number;
+  isEstimated?: boolean;
+}
 
 export interface ParsedStatementItem {
   tempId: string;
@@ -29,14 +43,31 @@ export interface ParsedStatementItem {
   matchedRule?: string;
   paymentMethod: PaymentMethod;
   importHash: string;
+  matchedPendingExpense?: MatchedPendingSummary;
+  reconcileEnabled?: boolean;
+}
+
+export interface ParsedIncomeStatementItem {
+  tempId: string;
+  selected: boolean;
+  date: string; // YYYY-MM-DD
+  description: string;
+  rawDescription: string;
+  amount: number;
+  tag: IncomeTag;
+  importHash: string;
 }
 
 export interface StatementParseResult {
   format: 'OFX' | 'CSV' | 'PDF';
   items: ParsedStatementItem[];
+  incomeItems: ParsedIncomeStatementItem[];
   ignoredDuplicates: number;
 }
 
+/**
+ * ALGORITMO DE HASH PRESERVADO 100% INTOCADO (garante compatibilidade com Postgres e IndexedDB)
+ */
 function hashDeterministic(input: string): string {
   let h1 = 0x811c9dc5;
   let h2 = 5381;
@@ -70,9 +101,13 @@ function parseFlexibleNumber(raw: string): number | null {
   } else if (/\s+[dD]$/.test(cleaned)) {
     trailingNegative = true;
     cleaned = cleaned.replace(/\s+[dD]$/, '').trim();
+  } else if (cleaned.endsWith('+')) {
+    cleaned = cleaned.slice(0, -1).trim();
+  } else if (/\s+[cC]$/.test(cleaned)) {
+    cleaned = cleaned.replace(/\s+[cC]$/, '').trim();
   }
 
-  cleaned = cleaned.replace(/[R$\s]/g, '');
+  cleaned = cleaned.replace(/[R$\s+]/g, '');
 
   const hasComma = cleaned.includes(',');
   const hasDot = cleaned.includes('.');
@@ -127,6 +162,11 @@ interface RawExtractedTx {
   fitId?: string;
 }
 
+interface RawSplitExtractions {
+  debits: RawExtractedTx[];
+  credits: RawExtractedTx[];
+}
+
 function extractOfxTag(block: string, tag: string): string {
   const xmlRegex = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, 'i');
   const xmlMatch = xmlRegex.exec(block);
@@ -137,8 +177,9 @@ function extractOfxTag(block: string, tag: string): string {
   return sgmlMatch ? sgmlMatch[1].trim() : '';
 }
 
-function parseOfxContent(content: string): RawExtractedTx[] {
-  const results: RawExtractedTx[] = [];
+function parseOfxContent(content: string): RawSplitExtractions {
+  const debits: RawExtractedTx[] = [];
+  const credits: RawExtractedTx[] = [];
   const parts = content.split(/<STMTTRN>/i).slice(1);
 
   for (const part of parts) {
@@ -154,20 +195,26 @@ function parseOfxContent(content: string): RawExtractedTx[] {
     const date = `${dtDigits.slice(0, 4)}-${dtDigits.slice(4, 6)}-${dtDigits.slice(6, 8)}`;
 
     const signedVal = parseFlexibleNumber(trnAmtStr);
-    if (signedVal === null || signedVal >= 0) continue;
+    if (signedVal === null || signedVal === 0) continue;
 
-    const desc = prettifyBankDescription(memo || name || 'Compra no extrato');
+    const desc = prettifyBankDescription(memo || name || 'Lançamento no extrato');
     if (desc.length < 2) continue;
 
-    results.push({
+    const tx: RawExtractedTx = {
       date,
       description: desc,
       amount: Number(Math.abs(signedVal).toFixed(2)),
       fitId: fitId || undefined,
-    });
+    };
+
+    if (signedVal < 0) {
+      debits.push(tx);
+    } else {
+      credits.push(tx);
+    }
   }
 
-  return results;
+  return { debits, credits };
 }
 
 function splitCsvLine(line: string, delimiter: string): string[] {
@@ -195,13 +242,13 @@ function splitCsvLine(line: string, delimiter: string): string[] {
   return cols;
 }
 
-function parseCsvContent(content: string, fallbackYear: number): RawExtractedTx[] {
+function parseCsvContent(content: string, fallbackYear: number): RawSplitExtractions {
   const lines = content
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l.length > 0);
 
-  if (lines.length === 0) return [];
+  if (lines.length === 0) return { debits: [], credits: [] };
 
   const sample = lines.slice(0, 8).join('\n');
   const semicolons = (sample.match(/;/g) || []).length;
@@ -209,7 +256,8 @@ function parseCsvContent(content: string, fallbackYear: number): RawExtractedTx[
   const tabs = (sample.match(/\t/g) || []).length;
   const delimiter = tabs > semicolons && tabs > commas ? '\t' : semicolons >= commas ? ';' : ',';
 
-  const results: RawExtractedTx[] = [];
+  const debits: RawExtractedTx[] = [];
+  const credits: RawExtractedTx[] = [];
 
   for (const line of lines) {
     const cols = splitCsvLine(line, delimiter).map((c) => c.replace(/^"|"$/g, '').trim());
@@ -240,7 +288,7 @@ function parseCsvContent(content: string, fallbackYear: number): RawExtractedTx[
       }
     }
 
-    if (signedAmount === null || signedAmount >= 0) continue;
+    if (signedAmount === null || signedAmount === 0) continue;
 
     const descParts = cols.filter(
       (val, idx) => idx !== dateIdx && idx !== amountIdx && val.length > 0
@@ -248,20 +296,26 @@ function parseCsvContent(content: string, fallbackYear: number): RawExtractedTx[
     const desc = prettifyBankDescription(descParts.join(' - ') || 'Lançamento importado');
     if (desc.length < 2) continue;
 
-    results.push({
+    const tx: RawExtractedTx = {
       date: dateIso,
       description: desc,
       amount: Number(Math.abs(signedAmount).toFixed(2)),
-    });
+    };
+
+    if (signedAmount < 0) {
+      debits.push(tx);
+    } else {
+      credits.push(tx);
+    }
   }
 
-  return results;
+  return { debits, credits };
 }
 
 async function parsePdfBuffer(
   buffer: ArrayBuffer,
   fallbackYear: number
-): Promise<RawExtractedTx[]> {
+): Promise<RawSplitExtractions> {
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = new URL(
     'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -308,9 +362,10 @@ async function parsePdfBuffer(
     }
   }
 
-  const results: RawExtractedTx[] = [];
+  const debits: RawExtractedTx[] = [];
+  const credits: RawExtractedTx[] = [];
   const txLineRegex =
-    /^(\d{2}\/\d{2}(?:\/\d{2,4})?)\s+(.+?)\s+(-?\s*(?:\d{1,3}(?:\.\d{3})*|\d+),\d{2}-?)(?:\s+.*)?$/;
+    /^(\d{2}\/\d{2}(?:\/\d{2,4})?)\s+(.+?)\s+([+-]?\s*(?:\d{1,3}(?:\.\d{3})*|\d+),\d{2}(?:-|\+|\s+[DCdc])?)(?:\s+.*)?$/;
 
   for (const line of allLines) {
     const cleanedLine = line.replace(/\s+/g, ' ').trim();
@@ -322,19 +377,25 @@ async function parsePdfBuffer(
     if (!dateIso) continue;
 
     const signedVal = parseFlexibleNumber(rawVal);
-    if (signedVal === null || signedVal >= 0) continue;
+    if (signedVal === null || signedVal === 0) continue;
 
     const desc = prettifyBankDescription(rawDesc);
     if (desc.length < 2) continue;
 
-    results.push({
+    const tx: RawExtractedTx = {
       date: dateIso,
       description: desc,
       amount: Number(Math.abs(signedVal).toFixed(2)),
-    });
+    };
+
+    if (signedVal < 0) {
+      debits.push(tx);
+    } else {
+      credits.push(tx);
+    }
   }
 
-  return results;
+  return { debits, credits };
 }
 
 export async function parseBankStatementFile(
@@ -342,25 +403,27 @@ export async function parseBankStatementFile(
   existingExpenses: Expense[],
   userRules: CategoryRulesMap,
   userIgnoredRules: string[] = [],
-  referenceYear: number = new Date().getFullYear()
+  referenceYear: number = new Date().getFullYear(),
+  existingIncomes: ExtraIncome[] = [],
+  recurringExpenses: RecurringExpense[] = []
 ): Promise<StatementParseResult> {
   const lowerName = file.name.toLowerCase();
   const buffer = await file.arrayBuffer();
 
   let format: 'OFX' | 'CSV' | 'PDF';
-  let rawTransactions: RawExtractedTx[] = [];
+  let extracted: RawSplitExtractions = { debits: [], credits: [] };
 
   if (lowerName.endsWith('.ofx') || lowerName.endsWith('.qfx')) {
     format = 'OFX';
     const text = decodeSmartBuffer(buffer);
-    rawTransactions = parseOfxContent(text);
+    extracted = parseOfxContent(text);
   } else if (lowerName.endsWith('.csv') || lowerName.endsWith('.txt')) {
     format = 'CSV';
     const text = decodeSmartBuffer(buffer);
-    rawTransactions = parseCsvContent(text, referenceYear);
+    extracted = parseCsvContent(text, referenceYear);
   } else if (lowerName.endsWith('.pdf') || file.type === 'application/pdf') {
     format = 'PDF';
-    rawTransactions = await parsePdfBuffer(buffer, referenceYear);
+    extracted = await parsePdfBuffer(buffer, referenceYear);
   } else {
     throw new Error('Formato não suportado. Envie um arquivo .OFX, .CSV ou .PDF.');
   }
@@ -372,11 +435,27 @@ export async function parseBankStatementFile(
     }
   }
 
+  const existingIncomeHashes = new Set<string>();
+  for (const inc of existingIncomes) {
+    if (inc.importHash) {
+      existingIncomeHashes.add(inc.importHash);
+    }
+  }
+
+  const recurringMap = new Map<string, RecurringExpense>();
+  for (const rec of recurringExpenses) {
+    if (!rec.deletedAt) {
+      recurringMap.set(rec.id, rec);
+    }
+  }
+
+  // 1. Processa DÉBITOS (Gastos) mantendo `importHash` 100% idêntico à v3.0 + conciliação de contas A pagar
   const occurrenceCounter = new Map<string, number>();
+  const alreadyMatchedPendingIds = new Set<string>();
   const items: ParsedStatementItem[] = [];
   let ignoredDuplicates = 0;
 
-  rawTransactions.forEach((tx, idx) => {
+  extracted.debits.forEach((tx, idx) => {
     const normDesc = normalizeDescription(tx.description);
     const baseKey = `${tx.date}|${normDesc}|${tx.amount.toFixed(2)}`;
     const occ = (occurrenceCounter.get(baseKey) ?? 0) + 1;
@@ -396,6 +475,32 @@ export async function parseBankStatementFile(
     const catResult = categorizeExpense(tx.description, userRules);
     const merchantKey = extractMerchantKey(tx.description);
 
+    let matchedPendingSummary: MatchedPendingSummary | undefined;
+    if (!ignoreCheck.ignored) {
+      const matchedPending = findMatchingPendingExpense(
+        {
+          date: tx.date,
+          description: tx.description,
+          rawDescription: tx.description,
+          merchantKey,
+          category: catResult.category,
+          amount: tx.amount,
+        },
+        existingExpenses,
+        recurringMap,
+        alreadyMatchedPendingIds
+      );
+      if (matchedPending) {
+        alreadyMatchedPendingIds.add(matchedPending.id);
+        matchedPendingSummary = {
+          id: matchedPending.id,
+          description: matchedPending.description,
+          currentAmount: matchedPending.amount,
+          isEstimated: matchedPending.isEstimated,
+        };
+      }
+    }
+
     items.push({
       tempId: `imp-${idx}-${importHash}`,
       selected: !ignoreCheck.ignored,
@@ -406,10 +511,52 @@ export async function parseBankStatementFile(
       rawDescription: tx.description,
       merchantKey,
       amount: tx.amount,
-      category: catResult.category,
-      confidence: catResult.confidence,
+      category: matchedPendingSummary
+        ? existingExpenses.find((e) => e.id === matchedPendingSummary!.id)?.category ??
+          catResult.category
+        : catResult.category,
+      confidence: matchedPendingSummary ? 'learned' : catResult.confidence,
       matchedRule: catResult.matchedRule,
       paymentMethod: inferPaymentMethod(tx.description),
+      importHash,
+      matchedPendingExpense: matchedPendingSummary,
+      reconcileEnabled: Boolean(matchedPendingSummary),
+    });
+  });
+
+  // 2. Processa CRÉDITOS legítimos (Entradas opcionais: Salário, Pix recebido, etc.), filtrando CDB/resgates/saldos/estornos
+  const incomeOccurrenceCounter = new Map<string, number>();
+  const incomeItems: ParsedIncomeStatementItem[] = [];
+
+  extracted.credits.forEach((tx, idx) => {
+    const normDesc = normalizeDescription(tx.description);
+    const baseKey = `${tx.date}|${normDesc}|${tx.amount.toFixed(2)}`;
+    const occ = (incomeOccurrenceCounter.get(baseKey) ?? 0) + 1;
+    incomeOccurrenceCounter.set(baseKey, occ);
+
+    const importHash =
+      tx.fitId && tx.fitId !== '0'
+        ? `ofx:${tx.fitId}`
+        : hashDeterministic(`${baseKey}#${occ}`);
+
+    if (existingIncomeHashes.has(importHash) || existingHashes.has(importHash)) {
+      ignoredDuplicates += 1;
+      return;
+    }
+
+    const ignoreCheck = checkIgnoredMovement(tx.description, userIgnoredRules);
+    if (ignoreCheck.ignored) {
+      return;
+    }
+
+    incomeItems.push({
+      tempId: `inc-${idx}-${importHash}`,
+      selected: false, // Opcionais e desmarcadas por padrão para o usuário revisar e escolher
+      date: tx.date,
+      description: tx.description,
+      rawDescription: tx.description,
+      amount: tx.amount,
+      tag: inferIncomeTagFromDescription(tx.description),
       importHash,
     });
   });
@@ -417,6 +564,7 @@ export async function parseBankStatementFile(
   return {
     format,
     items,
+    incomeItems,
     ignoredDuplicates,
   };
 }

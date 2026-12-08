@@ -1,4 +1,5 @@
 import {
+  ArrowUpCircle,
   CalendarPlus,
   CheckCircle2,
   Clock,
@@ -8,13 +9,15 @@ import {
   PlusCircle,
   Receipt,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { CATEGORIES, CATEGORY_MAP } from '../data/initialData';
-import { NewExpenseInput, NewExtraIncomeInput } from '../hooks/useFinanceStore';
+import { StatementImportBatchPayload } from '../hooks/useFinanceStore';
 import {
+  AttachmentMeta,
   CategoryKey,
   CategoryRulesMap,
   Expense,
@@ -23,11 +26,17 @@ import {
 } from '../types';
 import { formatCurrency, formatDayHeader, getTodayISO } from '../utils/format';
 import { CategoryIcon, PaymentIcon } from './CategoryIcon';
-import { ExtraIncomeModal } from './dashboard/ExtraIncomeModal';
 import { MonthSelector } from './MonthSelector';
+import { QuickSettleModal, QuickSettleTarget } from './QuickSettleModal';
 
 const AttachmentViewerModal = lazy(() => import('./AttachmentViewerModal'));
 const ImportStatementModal = lazy(() => import('./ImportStatementModal'));
+
+type TimelineFilter = 'all' | 'expenses' | 'incomes' | 'pending';
+
+type TimelineEntry =
+  | { entryType: 'expense'; date: string; createdAt: string; expense: Expense }
+  | { entryType: 'income'; date: string; createdAt: string; income: ExtraIncome };
 
 interface ExtratoViewProps {
   selectedMonth: string;
@@ -36,22 +45,28 @@ interface ExtratoViewProps {
   expenses: Expense[];
   allExpenses: Expense[];
   monthExtraIncomes: ExtraIncome[];
+  allExtraIncomes: ExtraIncome[];
+  recurringExpenses: RecurringExpense[];
   pendingRecurring: RecurringExpense[];
   categoryRules: CategoryRulesMap;
   ignoredRules: string[];
   onLaunchRecurring: () => void;
-  onAddExtraIncome: (input: NewExtraIncomeInput) => void;
-  onDeleteExtraIncome: (id: string) => void;
   onAddIgnoredRule: (merchantKey: string) => void;
   onEditExpense: (expense: Expense) => void;
+  onEditIncome: (income: ExtraIncome) => void;
   onMarkAsPaid: (id: string) => void;
+  onSettleVariableExpense: (
+    expenseId: string,
+    realAmount: number,
+    attachment?: { meta: AttachmentMeta; blob: Blob }
+  ) => Promise<void> | void;
+  onMarkIncomeAsReceived: (id: string, finalAmount?: number) => void;
   onDeleteExpense: (id: string) => void;
+  onDeleteInstallmentGroup: (groupId: string) => void;
+  onDeleteExtraIncome: (id: string) => void;
   onOpenNewExpense: () => void;
-  onImportBatch: (
-    items: NewExpenseInput[],
-    learnedRules: CategoryRulesMap,
-    newIgnoredRules: string[]
-  ) => void;
+  onOpenNewIncome: () => void;
+  onImportStatementBatch: (payload: StatementImportBatchPayload) => void;
 }
 
 export function ExtratoView({
@@ -61,86 +76,142 @@ export function ExtratoView({
   expenses,
   allExpenses,
   monthExtraIncomes,
+  allExtraIncomes,
+  recurringExpenses,
   pendingRecurring,
   categoryRules,
   ignoredRules,
   onLaunchRecurring,
-  onAddExtraIncome,
-  onDeleteExtraIncome,
   onAddIgnoredRule,
   onEditExpense,
+  onEditIncome,
   onMarkAsPaid,
+  onSettleVariableExpense,
+  onMarkIncomeAsReceived,
   onDeleteExpense,
+  onDeleteInstallmentGroup,
+  onDeleteExtraIncome,
   onOpenNewExpense,
-  onImportBatch,
+  onOpenNewIncome,
+  onImportStatementBatch,
 }: ExtratoViewProps) {
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'pago' | 'pendente'>('all');
+  const [typeFilter, setTypeFilter] = useState<TimelineFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'with_receipt' | CategoryKey>('all');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [viewingReceiptExpense, setViewingReceiptExpense] = useState<Expense | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
-  const [isExtraModalOpen, setIsExtraModalOpen] = useState(false);
+  const [quickSettleTarget, setQuickSettleTarget] = useState<QuickSettleTarget | null>(null);
 
   const todayIso = getTodayISO();
-  const pendingCount = useMemo(
+
+  const pendingExpensesCount = useMemo(
     () => expenses.filter((e) => e.status === 'pendente').length,
     [expenses]
   );
 
-  const filteredExpenses = useMemo(() => {
+  const filteredEntries = useMemo<TimelineEntry[]>(() => {
     const q = search.trim().toLowerCase();
-    return expenses.filter((item) => {
-      const effectiveStatus = item.status === 'pendente' ? 'pendente' : 'pago';
-      if (statusFilter !== 'all' && effectiveStatus !== statusFilter) return false;
+    const list: TimelineEntry[] = [];
 
-      if (categoryFilter === 'with_receipt' && !item.attachmentMeta) return false;
-      if (
-        categoryFilter !== 'all' &&
-        categoryFilter !== 'with_receipt' &&
-        item.category !== categoryFilter
-      ) {
-        return false;
+    const includeExpenses = typeFilter !== 'incomes';
+    const includeIncomes =
+      (typeFilter === 'all' || typeFilter === 'incomes') && categoryFilter === 'all';
+
+    if (includeExpenses) {
+      for (const exp of expenses) {
+        const isPending = exp.status === 'pendente';
+        if (typeFilter === 'pending' && !isPending) continue;
+        if (categoryFilter === 'with_receipt' && !exp.attachmentMeta) continue;
+        if (
+          categoryFilter !== 'all' &&
+          categoryFilter !== 'with_receipt' &&
+          exp.category !== categoryFilter
+        ) {
+          continue;
+        }
+        if (
+          q &&
+          !exp.description.toLowerCase().includes(q) &&
+          !exp.paymentMethod.toLowerCase().includes(q)
+        ) {
+          continue;
+        }
+        list.push({
+          entryType: 'expense',
+          date: exp.date,
+          createdAt: exp.createdAt,
+          expense: exp,
+        });
       }
-      if (
-        q &&
-        !item.description.toLowerCase().includes(q) &&
-        !item.paymentMethod.toLowerCase().includes(q)
-      ) {
-        return false;
+    }
+
+    if (includeIncomes) {
+      for (const inc of monthExtraIncomes) {
+        const tag = (inc.tag ?? 'Extra').toLowerCase();
+        if (
+          q &&
+          !inc.description.toLowerCase().includes(q) &&
+          !tag.includes(q)
+        ) {
+          continue;
+        }
+        list.push({
+          entryType: 'income',
+          date: inc.date,
+          createdAt: inc.createdAt,
+          income: inc,
+        });
       }
-      return true;
+    }
+
+    return list.sort((a, b) => {
+      if (a.date !== b.date) return b.date.localeCompare(a.date);
+      return b.createdAt.localeCompare(a.createdAt);
     });
-  }, [expenses, statusFilter, categoryFilter, search]);
+  }, [expenses, monthExtraIncomes, typeFilter, categoryFilter, search]);
 
   const groupedByDate = useMemo(() => {
-    const groups: { date: string; total: number; items: Expense[] }[] = [];
-    const map = new Map<string, { date: string; total: number; items: Expense[] }>();
+    const groups: {
+      date: string;
+      expensesSum: number;
+      incomesSum: number;
+      items: TimelineEntry[];
+    }[] = [];
+    const map = new Map<
+      string,
+      { date: string; expensesSum: number; incomesSum: number; items: TimelineEntry[] }
+    >();
 
-    for (const exp of filteredExpenses) {
-      let group = map.get(exp.date);
+    for (const entry of filteredEntries) {
+      let group = map.get(entry.date);
       if (!group) {
-        group = { date: exp.date, total: 0, items: [] };
-        map.set(exp.date, group);
+        group = { date: entry.date, expensesSum: 0, incomesSum: 0, items: [] };
+        map.set(entry.date, group);
         groups.push(group);
       }
-      group.items.push(exp);
-      group.total += exp.amount;
+      group.items.push(entry);
+      if (entry.entryType === 'expense') {
+        group.expensesSum += entry.expense.amount;
+      } else {
+        group.incomesSum += entry.income.amount;
+      }
     }
 
     return groups;
-  }, [filteredExpenses]);
+  }, [filteredEntries]);
 
-  const filteredTotal = useMemo(
-    () => filteredExpenses.reduce((acc, item) => acc + item.amount, 0),
-    [filteredExpenses]
-  );
+  const { filteredExpenseSum, filteredIncomeSum } = useMemo(() => {
+    let expSum = 0;
+    let incSum = 0;
+    for (const entry of filteredEntries) {
+      if (entry.entryType === 'expense') expSum += entry.expense.amount;
+      else incSum += entry.income.amount;
+    }
+    return { filteredExpenseSum: expSum, filteredIncomeSum: incSum };
+  }, [filteredEntries]);
 
-  const extraIncomeTotal = useMemo(
-    () => monthExtraIncomes.reduce((acc, inc) => acc + inc.amount, 0),
-    [monthExtraIncomes]
-  );
-
+  const totalEntriesCount = expenses.length + monthExtraIncomes.length;
   const selectedYear = Number(selectedMonth.split('-')[0]) || new Date().getFullYear();
 
   return (
@@ -151,13 +222,11 @@ export function ExtratoView({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setIsExtraModalOpen(true)}
+            onClick={onOpenNewIncome}
             className="inline-flex items-center gap-1.5 bg-card hover:bg-elevated border border-line text-emerald-500 text-xs sm:text-sm font-bold px-3.5 py-2.5 rounded-2xl shadow-sm transition"
           >
             <PlusCircle className="w-4 h-4" />
-            {extraIncomeTotal > 0
-              ? `Extras: +${formatCurrency(extraIncomeTotal, privacyMode)}`
-              : 'Renda extra'}
+            + Entrada
           </button>
 
           <button
@@ -171,13 +240,15 @@ export function ExtratoView({
         </div>
       </div>
 
-      {/* Atalho 1 toque para contas fixas recorrentes não lançadas no mês */}
+      {/* Card 1 toque na virada do mês: Entradas e Contas previstas */}
       {pendingRecurring.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-accent-soft border border-line px-4 py-3">
           <span className="flex items-center gap-2 text-xs sm:text-sm text-ink font-medium">
             <CalendarPlus className="w-4 h-4 text-accent-soft-ink shrink-0" />
-            Faltam lançar <strong>{pendingRecurring.length}</strong>{' '}
-            {pendingRecurring.length === 1 ? 'conta fixa mensal' : 'contas fixas mensais'}.
+            Você tem <strong>{pendingRecurring.length}</strong>{' '}
+            {pendingRecurring.length === 1
+              ? 'item mensal ainda não lançado neste mês.'
+              : 'itens mensais ainda não lançados neste mês.'}
           </span>
           <button
             type="button"
@@ -185,12 +256,12 @@ export function ExtratoView({
             className="bg-accent hover:bg-accent-hover text-accent-fg text-xs font-extrabold px-3.5 py-2 rounded-xl transition"
           >
             Lançar {pendingRecurring.length}{' '}
-            {pendingRecurring.length === 1 ? 'conta fixa' : 'contas fixas'} deste mês (como A pagar)
+            {pendingRecurring.length === 1 ? 'item previsto' : 'itens previstos'} deste mês
           </button>
         </div>
       )}
 
-      {/* Busca e Filtros */}
+      {/* Busca e Filtros Combináveis */}
       <div className="bg-card rounded-3xl p-4 border border-line shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="relative flex-1 min-w-[220px]">
@@ -199,7 +270,7 @@ export function ExtratoView({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar compra (ex: luz, mercado, boleto)..."
+              placeholder="Buscar no mês (ex: salário, luz, mercado)..."
               className="w-full pl-10 pr-9 py-2.5 rounded-2xl bg-subtle border border-line text-base text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent focus:bg-card transition"
             />
             {search && (
@@ -214,97 +285,127 @@ export function ExtratoView({
             )}
           </div>
 
-          <div className="text-xs font-semibold text-ink-secondary bg-subtle rounded-xl px-3 py-2">
-            {filteredExpenses.length} {filteredExpenses.length === 1 ? 'item' : 'itens'} •{' '}
-            <strong className="text-ink font-extrabold">
-              {formatCurrency(filteredTotal, privacyMode)}
-            </strong>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-ink-secondary bg-subtle rounded-xl px-3 py-2">
+            <span>
+              {filteredEntries.length} {filteredEntries.length === 1 ? 'item' : 'itens'}
+            </span>
+            {filteredIncomeSum > 0 && (
+              <span className="text-emerald-500 font-extrabold">
+                +{formatCurrency(filteredIncomeSum, privacyMode)}
+              </span>
+            )}
+            {filteredExpenseSum > 0 && (
+              <span className="text-ink font-extrabold">
+                -{formatCurrency(filteredExpenseSum, privacyMode)}
+              </span>
+            )}
           </div>
         </div>
 
+        {/* Filtros rápidos: Tudo | Gastos | Entradas | A pagar */}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setStatusFilter('all')}
+            onClick={() => setTypeFilter('all')}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
-              statusFilter === 'all'
+              typeFilter === 'all'
                 ? 'bg-ink text-page shadow-sm'
                 : 'bg-subtle text-ink-secondary hover:opacity-85'
             }`}
           >
-            Todos ({expenses.length})
+            Tudo ({totalEntriesCount})
           </button>
+
           <button
             type="button"
-            onClick={() => setStatusFilter('pago')}
+            onClick={() => setTypeFilter('expenses')}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
+              typeFilter === 'expenses'
+                ? 'bg-accent text-accent-fg shadow-sm'
+                : 'bg-subtle text-ink-secondary hover:opacity-85'
+            }`}
+          >
+            Gastos ({expenses.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTypeFilter('incomes');
+              setCategoryFilter('all');
+            }}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
-              statusFilter === 'pago'
+              typeFilter === 'incomes'
                 ? 'bg-emerald-600 text-white shadow-sm'
                 : 'bg-subtle text-ink-secondary hover:opacity-85'
             }`}
           >
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            Pagos
+            <ArrowUpCircle className="w-3.5 h-3.5" />
+            Entradas ({monthExtraIncomes.length})
           </button>
+
           <button
             type="button"
-            onClick={() => setStatusFilter('pendente')}
+            onClick={() => setTypeFilter('pending')}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
-              statusFilter === 'pendente'
+              typeFilter === 'pending'
                 ? 'bg-amber-500 text-slate-950 shadow-sm'
                 : 'bg-subtle text-ink-secondary hover:opacity-85'
             }`}
           >
             <Clock className="w-3.5 h-3.5" />
-            A pagar {pendingCount > 0 ? `(${pendingCount})` : ''}
+            A pagar {pendingExpensesCount > 0 ? `(${pendingExpensesCount})` : ''}
           </button>
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto pb-0.5 pt-1 border-t border-line-subtle">
-          <button
-            type="button"
-            onClick={() => setCategoryFilter('all')}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
-              categoryFilter === 'all'
-                ? 'bg-accent text-accent-fg shadow-sm'
-                : 'bg-subtle text-ink-secondary hover:opacity-85'
-            }`}
-          >
-            Todas áreas
-          </button>
-
-          {CATEGORIES.map((cat) => (
+        {/* Subfiltros de Área e Comprovante (para Gastos / Tudo) */}
+        {typeFilter !== 'incomes' && (
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5 pt-1 border-t border-line-subtle">
             <button
-              key={cat.key}
               type="button"
-              onClick={() => setCategoryFilter(cat.key)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
-                categoryFilter === cat.key
+              onClick={() => setCategoryFilter('all')}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
+                categoryFilter === 'all'
                   ? 'bg-accent text-accent-fg shadow-sm'
                   : 'bg-subtle text-ink-secondary hover:opacity-85'
               }`}
             >
-              <CategoryIcon category={cat.key} className="w-3.5 h-3.5" />
-              {cat.shortLabel}
+              Todas áreas
             </button>
-          ))}
 
-          <button
-            type="button"
-            onClick={() => setCategoryFilter('with_receipt')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
-              categoryFilter === 'with_receipt'
-                ? 'bg-accent text-accent-fg shadow-sm'
-                : 'bg-subtle text-ink-secondary hover:opacity-85'
-            }`}
-          >
-            <Paperclip className="w-3.5 h-3.5" />
-            Com comprovante
-          </button>
-        </div>
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat.key}
+                type="button"
+                onClick={() => setCategoryFilter(cat.key)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
+                  categoryFilter === cat.key
+                    ? 'bg-accent text-accent-fg shadow-sm'
+                    : 'bg-subtle text-ink-secondary hover:opacity-85'
+                }`}
+              >
+                <CategoryIcon category={cat.key} className="w-3.5 h-3.5" />
+                {cat.shortLabel}
+              </button>
+            ))}
+
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('with_receipt')}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
+                categoryFilter === 'with_receipt'
+                  ? 'bg-accent text-accent-fg shadow-sm'
+                  : 'bg-subtle text-ink-secondary hover:opacity-85'
+              }`}
+            >
+              <Paperclip className="w-3.5 h-3.5" />
+              Com comprovante
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Lista de Gastos */}
+      {/* Linha do Tempo Unificada por Dia */}
       {groupedByDate.length === 0 ? (
         <div className="bg-card rounded-3xl p-8 border border-line shadow-sm text-center">
           <div className="w-14 h-14 rounded-2xl bg-subtle text-ink-muted flex items-center justify-center mx-auto mb-3">
@@ -312,18 +413,18 @@ export function ExtratoView({
           </div>
           <h3 className="text-base font-bold text-ink">Nenhum lançamento encontrado</h3>
           <p className="text-sm text-ink-muted mt-1 mb-4">
-            {expenses.length === 0
-              ? 'Você pode anotar manualmente ou importar o extrato do seu banco.'
-              : 'Nenhum gasto combinou com o filtro selecionado.'}
+            {totalEntriesCount === 0
+              ? 'Anote suas entradas e gastos do mês ou importe o extrato do seu banco.'
+              : 'Nenhum item combinou com o filtro selecionado.'}
           </p>
-          {expenses.length === 0 && (
+          {totalEntriesCount === 0 && (
             <div className="flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
                 onClick={onOpenNewExpense}
                 className="inline-flex items-center gap-2 bg-accent hover:bg-accent-hover text-accent-fg text-sm font-bold px-4 py-2.5 rounded-2xl shadow-sm transition"
               >
-                + Anotar gasto
+                + Novo lançamento
               </button>
               <button
                 type="button"
@@ -343,27 +444,153 @@ export function ExtratoView({
               key={group.date}
               className="bg-card rounded-3xl border border-line shadow-sm overflow-hidden"
             >
-              <div className="flex items-center justify-between px-4 sm:px-5 py-2.5 bg-elevated border-b border-line-subtle">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2.5 bg-elevated border-b border-line-subtle">
                 <span className="text-xs font-bold text-ink-secondary">
                   {formatDayHeader(group.date, todayIso)}
                 </span>
-                <span className="text-xs font-semibold text-ink-muted">
-                  Total do dia:{' '}
-                  <strong className="text-ink font-bold">
-                    {formatCurrency(group.total, privacyMode)}
-                  </strong>
-                </span>
+                <div className="flex items-center gap-2.5 text-xs font-semibold text-ink-muted">
+                  {group.incomesSum > 0 && (
+                    <span className="text-emerald-500 font-bold">
+                      +{formatCurrency(group.incomesSum, privacyMode)}
+                    </span>
+                  )}
+                  {group.expensesSum > 0 && (
+                    <span>
+                      Saídas:{' '}
+                      <strong className="text-ink font-bold">
+                        {formatCurrency(group.expensesSum, privacyMode)}
+                      </strong>
+                    </span>
+                  )}
+                </div>
               </div>
 
               <div className="divide-y divide-line-subtle">
-                {group.items.map((item) => {
+                {group.items.map((entry) => {
+                  if (entry.entryType === 'income') {
+                    const inc = entry.income;
+                    const isPredicted = inc.status === 'previsto';
+                    const delKey = `inc:${inc.id}`;
+                    const isConfirming = confirmDeleteKey === delKey;
+
+                    return (
+                      <div
+                        key={delKey}
+                        className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-emerald-500/[0.03] hover:bg-emerald-500/[0.07] transition"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div
+                            className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${
+                              isPredicted
+                                ? 'bg-amber-500/15 text-amber-500'
+                                : 'bg-emerald-500/15 text-emerald-500'
+                            }`}
+                          >
+                            <ArrowUpCircle className="w-5 h-5" />
+                          </div>
+
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-sm sm:text-base font-bold text-ink truncate">
+                                {inc.description}
+                              </p>
+                              {isPredicted ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold bg-amber-500/15 text-amber-500 border border-amber-500/30 px-2 py-0.5 rounded-full">
+                                  <Clock className="w-3 h-3" />
+                                  Previsto
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-emerald-500/15 text-emerald-500 border border-emerald-500/25 px-2 py-0.5 rounded-full">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Recebido
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              <span className="text-[11px] font-bold bg-emerald-500/10 text-emerald-500 px-2 py-0.5 rounded-lg">
+                                {inc.tag ?? 'Extra'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0">
+                          {isConfirming ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteExtraIncome(inc.id);
+                                  setConfirmDeleteKey(null);
+                                }}
+                                className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition"
+                              >
+                                Apagar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(null)}
+                                className="px-2.5 py-1.5 rounded-xl bg-subtle text-ink-secondary text-xs font-semibold transition"
+                              >
+                                Não
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              {isPredicted && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setQuickSettleTarget({ kind: 'income', item: inc })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-500 border border-emerald-500/30 text-xs font-extrabold active:scale-95 transition mr-1"
+                                  title="Confirmar recebimento (ou ajustar valor)"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Recebi
+                                </button>
+                              )}
+
+                              <span className="text-sm sm:text-base font-extrabold text-emerald-500 mr-1">
+                                +{formatCurrency(inc.amount, privacyMode)}
+                              </span>
+
+                              <button
+                                type="button"
+                                onClick={() => onEditIncome(inc)}
+                                className="p-2 rounded-xl text-ink-muted hover:text-emerald-500 hover:bg-emerald-500/10 transition"
+                                aria-label={`Editar ${inc.description}`}
+                                title="Editar entrada"
+                              >
+                                <Pencil className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(delKey)}
+                                className="p-2 rounded-xl text-ink-muted hover:text-rose-500 hover:bg-rose-500/10 transition"
+                                aria-label={`Excluir ${inc.description}`}
+                                title="Excluir entrada"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  const item = entry.expense;
                   const cat = CATEGORY_MAP[item.category];
                   const isPending = item.status === 'pendente';
-                  const isConfirming = confirmDeleteId === item.id;
+                  const isEstimated = Boolean(item.isEstimated);
+                  const delKey = `exp:${item.id}`;
+                  const isConfirming = confirmDeleteKey === delKey;
 
                   return (
                     <div
-                      key={item.id}
+                      key={delKey}
                       className="p-4 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-elevated/60 transition"
                     >
                       <div className="flex items-center gap-3 min-w-0">
@@ -378,7 +605,7 @@ export function ExtratoView({
                         </div>
 
                         <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <p className="text-sm sm:text-base font-bold text-ink truncate">
                               {item.description}
                             </p>
@@ -386,6 +613,12 @@ export function ExtratoView({
                               <span className="inline-flex items-center gap-1 text-[11px] font-extrabold bg-amber-500/15 text-amber-500 border border-amber-500/30 px-2 py-0.5 rounded-full">
                                 <Clock className="w-3 h-3" />
                                 A pagar
+                              </span>
+                            )}
+                            {isEstimated && (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-accent-soft text-accent-soft-ink border border-line px-2 py-0.5 rounded-full">
+                                <Sparkles className="w-3 h-3" />
+                                ~Estimado
                               </span>
                             )}
                           </div>
@@ -399,6 +632,20 @@ export function ExtratoView({
                               <PaymentIcon method={item.paymentMethod} className="w-3 h-3" />
                               {item.paymentMethod}
                             </span>
+
+                            {item.installmentTotal && item.installmentTotal > 1 && (
+                              <span className="text-[11px] font-bold bg-accent-soft text-accent-soft-ink px-2 py-0.5 rounded-lg">
+                                Parcela {item.installmentNumber ?? 1}/{item.installmentTotal}
+                              </span>
+                            )}
+
+                            {!isEstimated &&
+                              typeof item.estimatedAmount === 'number' &&
+                              Math.abs(item.estimatedAmount - item.amount) >= 0.01 && (
+                                <span className="text-[11px] font-medium text-ink-muted">
+                                  (est. {formatCurrency(item.estimatedAmount, privacyMode)})
+                                </span>
+                              )}
 
                             {item.attachmentMeta && (
                               <button
@@ -417,20 +664,32 @@ export function ExtratoView({
 
                       <div className="flex items-center justify-end gap-1.5 sm:gap-2 shrink-0">
                         {isConfirming ? (
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
                             <button
                               type="button"
                               onClick={() => {
                                 onDeleteExpense(item.id);
-                                setConfirmDeleteId(null);
+                                setConfirmDeleteKey(null);
                               }}
                               className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition"
                             >
-                              Apagar
+                              {item.installmentGroupId ? 'Só esta' : 'Apagar'}
                             </button>
+                            {item.installmentGroupId && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteInstallmentGroup(item.installmentGroupId!);
+                                  setConfirmDeleteKey(null);
+                                }}
+                                className="px-2.5 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold transition"
+                              >
+                                Todas parcelas
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteId(null)}
+                              onClick={() => setConfirmDeleteKey(null)}
                               className="px-2.5 py-1.5 rounded-xl bg-subtle text-ink-secondary text-xs font-semibold transition"
                             >
                               Não
@@ -441,16 +700,27 @@ export function ExtratoView({
                             {isPending && (
                               <button
                                 type="button"
-                                onClick={() => onMarkAsPaid(item.id)}
+                                onClick={() => {
+                                  if (isEstimated) {
+                                    setQuickSettleTarget({ kind: 'expense', item });
+                                  } else {
+                                    onMarkAsPaid(item.id);
+                                  }
+                                }}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-500 border border-emerald-500/30 text-xs font-extrabold active:scale-95 transition mr-1"
-                                title="Marcar como pago"
+                                title={
+                                  isEstimated
+                                    ? 'Informar valor exato da fatura e pagar'
+                                    : 'Marcar como pago'
+                                }
                               >
                                 <CheckCircle2 className="w-3.5 h-3.5" />
-                                Marcar pago
+                                {isEstimated ? 'Pagar' : 'Marcar pago'}
                               </button>
                             )}
 
                             <span className="text-sm sm:text-base font-extrabold text-ink mr-1">
+                              {isEstimated ? '~' : ''}
                               {formatCurrency(item.amount, privacyMode)}
                             </span>
 
@@ -465,7 +735,7 @@ export function ExtratoView({
                             </button>
                             <button
                               type="button"
-                              onClick={() => setConfirmDeleteId(item.id)}
+                              onClick={() => setConfirmDeleteKey(delKey)}
                               className="p-2 rounded-xl text-ink-muted hover:text-rose-500 hover:bg-rose-500/10 transition"
                               aria-label={`Excluir ${item.description}`}
                               title="Excluir"
@@ -484,6 +754,14 @@ export function ExtratoView({
         </div>
       )}
 
+      <QuickSettleModal
+        target={quickSettleTarget}
+        privacyMode={privacyMode}
+        onClose={() => setQuickSettleTarget(null)}
+        onConfirmExpense={onSettleVariableExpense}
+        onConfirmIncome={(incId, finalAmount) => onMarkIncomeAsReceived(incId, finalAmount)}
+      />
+
       {viewingReceiptExpense && (
         <Suspense fallback={null}>
           <AttachmentViewerModal
@@ -499,26 +777,18 @@ export function ExtratoView({
           <ImportStatementModal
             isOpen={isImportModalOpen}
             existingExpenses={allExpenses}
+            existingIncomes={allExtraIncomes}
+            recurringExpenses={recurringExpenses}
             categoryRules={categoryRules}
             ignoredRules={ignoredRules}
             referenceYear={selectedYear}
             privacyMode={privacyMode}
             onClose={() => setIsImportModalOpen(false)}
             onAddIgnoredRule={onAddIgnoredRule}
-            onConfirmImport={onImportBatch}
+            onConfirmImportBatch={onImportStatementBatch}
           />
         </Suspense>
       )}
-
-      <ExtraIncomeModal
-        isOpen={isExtraModalOpen}
-        selectedMonth={selectedMonth}
-        monthExtraIncomes={monthExtraIncomes}
-        privacyMode={privacyMode}
-        onClose={() => setIsExtraModalOpen(false)}
-        onAdd={onAddExtraIncome}
-        onDelete={onDeleteExtraIncome}
-      />
     </div>
   );
 }

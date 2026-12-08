@@ -8,9 +8,8 @@ import {
   TrendingDown,
   Wallet,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { THEME_MAP } from '../data/initialData';
-import { NewExtraIncomeInput } from '../hooks/useFinanceStore';
 import {
   CategoryKey,
   Expense,
@@ -22,6 +21,10 @@ import {
   ThemeKey,
 } from '../types';
 import {
+  resolveEffectivePlanAmounts,
+  summarizeMonthIncomes,
+} from '../utils/budgetMath';
+import {
   formatCurrency,
   getCurrentMonthKey,
   getTodayISO,
@@ -29,7 +32,6 @@ import {
 } from '../utils/format';
 import { CategoryProgressSection } from './dashboard/CategoryProgressSection';
 import { DashboardChartsSection } from './dashboard/DashboardChartsSection';
-import { ExtraIncomeModal } from './dashboard/ExtraIncomeModal';
 import { HeroBalanceCard } from './dashboard/HeroBalanceCard';
 import { MonthSelector } from './MonthSelector';
 import { ThemeQuickPicker } from './ThemeQuickPicker';
@@ -48,9 +50,9 @@ interface DashboardViewProps {
   monthInvestments: Investment[];
   pendingRecurring: RecurringExpense[];
   onLaunchRecurring: () => void;
-  onAddExtraIncome: (input: NewExtraIncomeInput) => void;
-  onDeleteExtraIncome: (id: string) => void;
   onOpenNewExpense: () => void;
+  onOpenNewIncome: () => void;
+  onGoToExtratoIncomes: () => void;
   onGoToInvestments: () => void;
 }
 
@@ -68,13 +70,11 @@ export function DashboardView({
   monthInvestments,
   pendingRecurring,
   onLaunchRecurring,
-  onAddExtraIncome,
-  onDeleteExtraIncome,
   onOpenNewExpense,
+  onOpenNewIncome,
+  onGoToExtratoIncomes,
   onGoToInvestments,
 }: DashboardViewProps) {
-  const [isExtraModalOpen, setIsExtraModalOpen] = useState(false);
-
   const themeMeta = THEME_MAP[theme];
   const isDark = theme === 'pb';
 
@@ -83,6 +83,7 @@ export function DashboardView({
     const byMethod: Record<PaymentMethod, number> = {
       Pix: 0,
       Débito: 0,
+      Crédito: 0,
       Dinheiro: 0,
       Boleto: 0,
     };
@@ -106,9 +107,15 @@ export function DashboardView({
     };
   }, [expenses]);
 
-  const extraIncomeTotal = useMemo(
-    () => monthExtraIncomes.reduce((acc, inc) => acc + inc.amount, 0),
-    [monthExtraIncomes]
+  const incomeSummary = useMemo(
+    () => summarizeMonthIncomes(monthExtraIncomes, plan.salary),
+    [monthExtraIncomes, plan.salary]
+  );
+
+  const totalEntradasMes = incomeSummary.total;
+  const effectivePlan = useMemo(
+    () => resolveEffectivePlanAmounts(plan, totalEntradasMes),
+    [plan, totalEntradasMes]
   );
 
   const investedInMonth = useMemo(
@@ -116,15 +123,16 @@ export function DashboardView({
     [monthInvestments]
   );
 
-  // Regra de negócio corrigida v3.0:
-  // receitaTotalMes = Salário + Rendas Extras do mês
-  // reservadoInvestimento = Math.max(Meta de Investimento, Investido no mês)
-  // disponivel = receitaTotalMes - reservadoInvestimento - totalSpent (pago + pendente)
-  const receitaTotalMes = (plan.salary || 0) + extraIncomeTotal;
-  const reservadoInvestimento = Math.max(plan.investmentGoal || 0, investedInMonth);
-  const spendableBudget = Math.max(receitaTotalMes - reservadoInvestimento, 0);
-  const available = receitaTotalMes - reservadoInvestimento - totalSpent;
-  const extraInvestedAboveGoal = Math.max(0, investedInMonth - (plan.investmentGoal || 0));
+  // Fórmula Consolidada v3.1:
+  // totalEntradasMes = todas as entradas (recebido + previsto) do mês selecionado
+  // effectivePlan = tetos e meta resolvidos em R$ (respeitando 'fixed' ou 'percent' sobre totalEntradasMes)
+  // reservadoInvestimento = Math.max(metaInvestimentoReais, investidoNoMes)
+  // disponivel = totalEntradasMes - reservadoInvestimento - totalGastosMes (pago + A pagar + ~Estimado)
+  const metaInvestimentoReais = effectivePlan.investmentGoal;
+  const reservadoInvestimento = Math.max(metaInvestimentoReais, investedInMonth);
+  const spendableBudget = Math.max(totalEntradasMes - reservadoInvestimento, 0);
+  const available = totalEntradasMes - reservadoInvestimento - totalSpent;
+  const extraInvestedAboveGoal = Math.max(0, investedInMonth - metaInvestimentoReais);
 
   // Comparativo silencioso até o mesmo dia do mês anterior
   const { prevMonthSameDaySpent, currentMonthComparisonSpent } = useMemo(() => {
@@ -169,7 +177,7 @@ export function DashboardView({
         </div>
       </div>
 
-      {/* Botão de 1 toque para lançar Contas Fixas Recorrentes pendentes no mês */}
+      {/* Card 1 toque na virada do mês: Entradas e Contas previstas */}
       {pendingRecurring.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-accent-soft border border-line px-4 py-3 shadow-sm">
           <div className="flex items-center gap-2.5 text-xs sm:text-sm text-ink">
@@ -177,8 +185,8 @@ export function DashboardView({
             <span>
               Você tem <strong>{pendingRecurring.length}</strong>{' '}
               {pendingRecurring.length === 1
-                ? 'conta fixa mensal cadastrada que ainda não foi lançada neste mês.'
-                : 'contas fixas mensais cadastradas que ainda não foram lançadas neste mês.'}
+                ? 'item mensal cadastrado ainda não lançado neste mês.'
+                : 'itens mensais cadastrados ainda não lançados neste mês.'}
             </span>
           </div>
           <button
@@ -187,7 +195,7 @@ export function DashboardView({
             className="bg-accent hover:bg-accent-hover text-accent-fg text-xs font-extrabold px-3.5 py-2 rounded-xl shadow-sm active:scale-95 transition"
           >
             Lançar {pendingRecurring.length}{' '}
-            {pendingRecurring.length === 1 ? 'conta fixa' : 'contas fixas'} deste mês (como A pagar)
+            {pendingRecurring.length === 1 ? 'item previsto' : 'itens previstos'} deste mês
           </button>
         </div>
       )}
@@ -199,47 +207,62 @@ export function DashboardView({
         spendableBudget={spendableBudget}
         totalSpent={totalSpent}
         pendingTotal={pendingTotal}
+        predictedIncomeTotal={incomeSummary.predicted}
         extraInvestedAboveGoal={extraInvestedAboveGoal}
         prevMonthSameDaySpent={prevMonthSameDaySpent}
         currentMonthComparisonSpent={currentMonthComparisonSpent}
-        hasSalaryConfigured={receitaTotalMes > 0}
+        hasSalaryConfigured={totalEntradasMes > 0}
         privacyMode={privacyMode}
       />
 
-      {/* 3 Cards Compactos (Salário/Entradas + Renda Extra | Já gasto | Investido no mês) */}
+      {/* 3 Cards Compactos (Entradas | Já gasto | Investido no mês) */}
       <section className="grid grid-cols-3 gap-2.5 sm:gap-4">
         <div className="bg-card rounded-2xl p-3.5 sm:p-4 border border-line shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between gap-1 mb-1.5">
-              <div className="flex items-center gap-2 min-w-0">
-                <div className="w-7 h-7 rounded-xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
+              <button
+                type="button"
+                onClick={onGoToExtratoIncomes}
+                className="flex items-center gap-2 min-w-0 text-left hover:opacity-80 transition"
+                title="Ver todas as entradas do mês no Extrato"
+              >
+                <div className="w-7 h-7 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
                   <Wallet className="w-4 h-4" />
                 </div>
                 <span className="text-xs font-semibold text-ink-muted truncate">Entradas</span>
-              </div>
+              </button>
               <button
                 type="button"
-                onClick={() => setIsExtraModalOpen(true)}
+                onClick={onOpenNewIncome}
                 className="inline-flex items-center gap-0.5 text-[11px] font-extrabold text-emerald-500 hover:bg-emerald-500/10 px-1.5 py-0.5 rounded-lg transition shrink-0"
-                title="Adicionar ou ver rendas extras do mês"
+                title="Lançar entrada neste mês"
               >
                 <Plus className="w-3 h-3" />
-                <span className="hidden sm:inline">Renda extra</span>
+                <span className="hidden sm:inline">Entrada</span>
               </button>
             </div>
             <p className="text-sm sm:text-lg font-extrabold text-ink truncate">
-              {formatCurrency(receitaTotalMes, privacyMode)}
+              {formatCurrency(totalEntradasMes, privacyMode)}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsExtraModalOpen(true)}
-            className="text-left text-[11px] font-semibold text-emerald-500 hover:underline truncate mt-1"
-          >
-            {extraIncomeTotal > 0
-              ? `+${formatCurrency(extraIncomeTotal, privacyMode)} extra`
-              : '+ Renda extra'}
-          </button>
+
+          {incomeSummary.predicted > 0 ? (
+            <button
+              type="button"
+              onClick={onGoToExtratoIncomes}
+              className="text-left text-[11px] font-semibold text-amber-500 hover:underline truncate mt-1"
+            >
+              {formatCurrency(incomeSummary.predicted, privacyMode)} previsto
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenNewIncome}
+              className="text-left text-[11px] font-semibold text-emerald-500 hover:underline truncate mt-1"
+            >
+              + Nova entrada
+            </button>
+          )}
         </div>
 
         <div className="bg-card rounded-2xl p-3.5 sm:p-4 border border-line shadow-sm">
@@ -279,7 +302,8 @@ export function DashboardView({
             {formatCurrency(investedInMonth, privacyMode)}
           </p>
           <p className="text-[11px] text-ink-muted truncate mt-0.5">
-            Meta: {formatCurrency(plan.investmentGoal || 0, privacyMode)}
+            Meta: {formatCurrency(metaInvestimentoReais, privacyMode)}
+            {plan.budgetMode === 'percent' ? ` (${plan.investmentGoal || 0}%)` : ''}
           </p>
         </button>
       </section>
@@ -287,7 +311,8 @@ export function DashboardView({
       {/* Barras Semafóricas por Categoria */}
       <CategoryProgressSection
         spentByCategory={spentByCategory}
-        plan={plan}
+        plan={effectivePlan}
+        rawPlan={plan}
         isDark={isDark}
         privacyMode={privacyMode}
       />
@@ -297,22 +322,11 @@ export function DashboardView({
         spentByCategory={spentByCategory}
         spentByMethod={spentByMethod}
         totalSpent={totalSpent}
-        plan={plan}
+        plan={effectivePlan}
         themeMeta={themeMeta}
         isDark={isDark}
         privacyMode={privacyMode}
         onOpenNewExpense={onOpenNewExpense}
-      />
-
-      {/* Mini-modal de Rendas Extras */}
-      <ExtraIncomeModal
-        isOpen={isExtraModalOpen}
-        selectedMonth={selectedMonth}
-        monthExtraIncomes={monthExtraIncomes}
-        privacyMode={privacyMode}
-        onClose={() => setIsExtraModalOpen(false)}
-        onAdd={onAddExtraIncome}
-        onDelete={onDeleteExtraIncome}
       />
     </div>
   );

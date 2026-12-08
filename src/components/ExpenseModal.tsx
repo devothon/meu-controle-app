@@ -1,4 +1,7 @@
 import {
+  ArrowDownCircle,
+  ArrowUpCircle,
+  CalendarClock,
   Camera,
   Check,
   CheckCircle2,
@@ -6,32 +9,61 @@ import {
   FileText,
   Loader2,
   Paperclip,
+  Sparkles,
   Trash2,
   X,
   Zap,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CATEGORIES, PAYMENT_METHODS } from '../data/initialData';
-import { NewExpenseInput } from '../hooks/useFinanceStore';
+import {
+  InstallmentPlanInput,
+  NewExpenseInput,
+  NewExtraIncomeInput,
+} from '../hooks/useFinanceStore';
 import { deleteAttachmentBlob, getAttachmentBlobUrl } from '../services/storage';
 import {
   AttachmentMeta,
   CategoryKey,
   Expense,
   ExpenseStatus,
+  ExtraIncome,
+  IncomeStatus,
+  IncomeTag,
   PaymentMethod,
 } from '../types';
 import { formatFileSize, processAttachmentFile } from '../utils/attachments';
-import { getTodayISO } from '../utils/format';
+import { INCOME_TAGS, normalizeIncomeTag } from '../utils/budgetMath';
+import {
+  buildDateForMonthDay,
+  formatCurrency,
+  getCurrentMonthKey,
+  getTodayISO,
+} from '../utils/format';
 import { CategoryIcon, PaymentIcon } from './CategoryIcon';
 import { CurrencyInput } from './CurrencyInput';
 
+export type TransactionTabMode = 'expense' | 'income';
+
 interface ExpenseModalProps {
   isOpen: boolean;
+  initialMode?: TransactionTabMode;
+  selectedMonth?: string;
   editingExpense: Expense | null;
+  editingIncome?: ExtraIncome | null;
   allExpenses: Expense[];
   onClose: () => void;
-  onSave: (data: NewExpenseInput, existingId?: string, newBlob?: Blob) => Promise<void> | void;
+  onSaveExpense: (
+    data: NewExpenseInput,
+    existingId?: string,
+    newBlob?: Blob,
+    installmentPlan?: InstallmentPlanInput
+  ) => Promise<void> | void;
+  onSaveIncome: (
+    data: NewExtraIncomeInput,
+    existingId?: string,
+    options?: { createMonthlyRecurring?: boolean }
+  ) => void;
 }
 
 interface QuickPreset {
@@ -41,28 +73,52 @@ interface QuickPreset {
   count: number;
 }
 
+const QUICK_INCOME_CHIPS: Array<{ label: string; tag: IncomeTag }> = [
+  { label: 'Salário', tag: 'Salário' },
+  { label: 'Adiantamento', tag: 'Adiantamento' },
+  { label: 'Freela / Extra', tag: 'Extra' },
+  { label: '13º / Férias', tag: '13º / Férias' },
+  { label: 'Pix recebido', tag: 'Outros' },
+];
+
 export function ExpenseModal({
   isOpen,
+  initialMode = 'expense',
+  selectedMonth,
   editingExpense,
+  editingIncome = null,
   allExpenses,
   onClose,
-  onSave,
+  onSaveExpense,
+  onSaveIncome,
 }: ExpenseModalProps) {
+  const [tabMode, setTabMode] = useState<TransactionTabMode>('expense');
+
+  // Campos comuns
   const [amount, setAmount] = useState<number>(0);
-  const [status, setStatus] = useState<ExpenseStatus>('pago');
   const [description, setDescription] = useState<string>('');
+  const [date, setDate] = useState<string>(getTodayISO());
+  const [error, setError] = useState<string>('');
+
+  // Campos de Gasto
+  const [status, setStatus] = useState<ExpenseStatus>('pago');
+  const [isEstimated, setIsEstimated] = useState<boolean>(false);
   const [category, setCategory] = useState<CategoryKey>('rotina');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Pix');
-  const [date, setDate] = useState<string>(getTodayISO());
+  const [installmentCount, setInstallmentCount] = useState<number>(1);
+  const [installmentMode, setInstallmentMode] = useState<'total' | 'per_installment'>('total');
   const [attachmentMeta, setAttachmentMeta] = useState<AttachmentMeta | undefined>(undefined);
   const [pendingBlob, setPendingBlob] = useState<Blob | undefined>(undefined);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isCompressing, setIsCompressing] = useState<boolean>(false);
-  const [error, setError] = useState<string>('');
+
+  // Campos de Entrada
+  const [incomeStatus, setIncomeStatus] = useState<IncomeStatus>('recebido');
+  const [incomeTag, setIncomeTag] = useState<IncomeTag>('Extra');
+  const [repeatMonthlyIncome, setRepeatMonthlyIncome] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Calcula automaticamente os 4 gastos mais frequentes do usuário para lançamento em 3 segundos
   const quickPresets = useMemo<QuickPreset[]>(() => {
     const map = new Map<string, QuickPreset>();
     for (const exp of allExpenses) {
@@ -92,28 +148,55 @@ export function ExpenseModal({
     setIsCompressing(false);
     setPendingBlob(undefined);
 
+    const today = getTodayISO();
+    const defaultDate =
+      selectedMonth && selectedMonth !== getCurrentMonthKey()
+        ? buildDateForMonthDay(selectedMonth, Number(today.slice(8, 10)) || 5)
+        : today;
+
     if (editingExpense) {
+      setTabMode('expense');
       setAmount(editingExpense.amount);
       setStatus(editingExpense.status === 'pendente' ? 'pendente' : 'pago');
+      setIsEstimated(Boolean(editingExpense.isEstimated));
       setDescription(editingExpense.description);
       setCategory(editingExpense.category);
       setPaymentMethod(editingExpense.paymentMethod);
       setDate(editingExpense.date);
       setAttachmentMeta(editingExpense.attachmentMeta);
+    } else if (editingIncome) {
+      setTabMode('income');
+      setAmount(editingIncome.amount);
+      setIncomeStatus(editingIncome.status === 'previsto' ? 'previsto' : 'recebido');
+      setIncomeTag(normalizeIncomeTag(editingIncome.tag));
+      setDescription(editingIncome.description);
+      setDate(editingIncome.date);
+      setRepeatMonthlyIncome(false);
     } else {
+      setTabMode(initialMode);
       setAmount(0);
       setStatus('pago');
+      setIsEstimated(false);
       setDescription('');
       setCategory('rotina');
       setPaymentMethod('Pix');
-      setDate(getTodayISO());
+      setInstallmentCount(1);
+      setInstallmentMode('total');
+      setDate(defaultDate);
       setAttachmentMeta(undefined);
+      setIncomeStatus('recebido');
+      setIncomeTag('Extra');
+      setRepeatMonthlyIncome(false);
     }
-  }, [isOpen, editingExpense]);
+  }, [isOpen, editingExpense, editingIncome, initialMode, selectedMonth]);
 
-  // Gerencia URL de pré-visualização da miniatura (com revokeObjectURL limpo)
   useEffect(() => {
-    if (!isOpen || !attachmentMeta || attachmentMeta.mimeType === 'application/pdf') {
+    if (
+      !isOpen ||
+      tabMode !== 'expense' ||
+      !attachmentMeta ||
+      attachmentMeta.mimeType === 'application/pdf'
+    ) {
       setPreviewUrl(null);
       return;
     }
@@ -139,16 +222,26 @@ export function ExpenseModal({
       active = false;
       if (loadedUrl) URL.revokeObjectURL(loadedUrl);
     };
-  }, [isOpen, attachmentMeta, pendingBlob]);
+  }, [isOpen, tabMode, attachmentMeta, pendingBlob]);
 
   if (!isOpen) return null;
+
+  const isEditing = Boolean(editingExpense || editingIncome);
 
   const handleApplyQuickPreset = (preset: QuickPreset) => {
     setDescription(preset.label);
     setCategory(preset.category);
     setPaymentMethod(preset.paymentMethod);
-    const amountEl = document.getElementById('expense-amount');
-    amountEl?.focus();
+    document.getElementById('tx-amount')?.focus();
+  };
+
+  const handleApplyIncomeChip = (chip: { label: string; tag: IncomeTag }) => {
+    setDescription(chip.label);
+    setIncomeTag(chip.tag);
+    if (chip.tag === 'Salário' && !editingIncome) {
+      setRepeatMonthlyIncome(true);
+    }
+    document.getElementById('tx-amount')?.focus();
   };
 
   const handleAttachmentSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -171,11 +264,33 @@ export function ExpenseModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (amount <= 0) {
-      setError('Informe o valor do gasto antes de salvar.');
+      setError(
+        tabMode === 'income'
+          ? 'Informe o valor da entrada antes de salvar.'
+          : 'Informe o valor do gasto antes de salvar.'
+      );
       return;
     }
 
-    // Se o usuário removeu ou trocou um anexo antigo salvo, limpa o Blob anterior do IndexedDB
+    if (tabMode === 'income') {
+      const cleanIncomeDesc = description.trim() || incomeTag || 'Entrada';
+      onSaveIncome(
+        {
+          amount,
+          description: cleanIncomeDesc,
+          date: date || getTodayISO(),
+          status: incomeStatus,
+          tag: incomeTag,
+          recurringId: editingIncome?.recurringId,
+          importHash: editingIncome?.importHash,
+        },
+        editingIncome?.id,
+        { createMonthlyRecurring: !editingIncome && repeatMonthlyIncome }
+      );
+      onClose();
+      return;
+    }
+
     if (
       editingExpense?.attachmentMeta?.id &&
       editingExpense.attachmentMeta.id !== attachmentMeta?.id
@@ -188,20 +303,35 @@ export function ExpenseModal({
       CATEGORIES.find((c) => c.key === category)?.shortLabel ||
       'Gasto';
 
-    await onSave(
+    const effectiveEstimated = status === 'pendente' && isEstimated;
+
+    const effectiveInstallments: InstallmentPlanInput | undefined =
+      !editingExpense && paymentMethod === 'Crédito' && installmentCount > 1
+        ? { count: installmentCount, amountMode: installmentMode }
+        : undefined;
+
+    await onSaveExpense(
       {
         amount,
         status,
+        isEstimated: effectiveEstimated,
+        estimatedAmount: effectiveEstimated
+          ? amount
+          : editingExpense?.estimatedAmount,
         description: cleanDesc,
         category,
         paymentMethod,
         date: date || getTodayISO(),
         importHash: editingExpense?.importHash,
         recurringId: editingExpense?.recurringId,
+        installmentGroupId: editingExpense?.installmentGroupId,
+        installmentNumber: editingExpense?.installmentNumber,
+        installmentTotal: editingExpense?.installmentTotal,
         attachmentMeta,
       },
       editingExpense?.id,
-      pendingBlob
+      pendingBlob,
+      effectiveInstallments
     );
     onClose();
   };
@@ -218,9 +348,17 @@ export function ExpenseModal({
         <div className="flex items-center justify-between mb-4">
           <div>
             <h2 className="text-lg font-extrabold text-ink">
-              {editingExpense ? 'Editar gasto' : 'Novo gasto'}
+              {editingExpense
+                ? 'Editar gasto'
+                : editingIncome
+                  ? 'Editar entrada'
+                  : 'Novo lançamento'}
             </h2>
-            <p className="text-xs text-ink-muted">Anote em segundos com foco total no valor</p>
+            <p className="text-xs text-ink-muted">
+              {tabMode === 'income'
+                ? 'Anote salário, freela ou Pix recebido neste mês'
+                : 'Anote em segundos com foco total no valor'}
+            </p>
           </div>
           <button
             type="button"
@@ -232,279 +370,632 @@ export function ExpenseModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Chips de "Mais usados" (Lançamento em 3 segundos no modo criação) */}
-          {!editingExpense && quickPresets.length > 0 && (
-            <div>
-              <span className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-ink-muted mb-1.5">
-                <Zap className="w-3 h-3 text-accent-soft-ink" />
-                Mais usados (1 toque)
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {quickPresets.map((preset) => {
-                  const isSelected =
-                    description.toLowerCase() === preset.label.toLowerCase() &&
-                    category === preset.category;
-                  return (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() => handleApplyQuickPreset(preset)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition ${
-                        isSelected
-                          ? 'border-accent bg-accent-soft text-accent-soft-ink'
-                          : 'border-line bg-subtle text-ink-secondary hover:text-ink'
-                      }`}
-                    >
-                      <CategoryIcon category={preset.category} className="w-3.5 h-3.5" />
-                      <span className="truncate max-w-[130px]">{preset.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Seletor visual Pago vs A pagar */}
+        {/* Segmented Control no modo Criação: Gasto vs Entrada */}
+        {!isEditing && (
           <div
-            className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-subtle border border-line"
-            role="group"
-            aria-label="Situação do pagamento"
+            className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-subtle border border-line mb-4"
+            role="tablist"
+            aria-label="Tipo de lançamento"
           >
             <button
               type="button"
-              onClick={() => setStatus('pago')}
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${
-                status === 'pago'
+              role="tab"
+              aria-selected={tabMode === 'expense'}
+              onClick={() => {
+                setTabMode('expense');
+                setError('');
+              }}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition ${
+                tabMode === 'expense'
                   ? 'bg-accent text-accent-fg shadow-sm'
                   : 'text-ink-secondary hover:text-ink'
               }`}
             >
-              <CheckCircle2 className="w-4 h-4" />
-              Pago
+              <ArrowDownCircle className="w-4 h-4" />
+              Gasto
             </button>
             <button
               type="button"
-              onClick={() => setStatus('pendente')}
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${
-                status === 'pendente'
-                  ? 'bg-amber-500 text-slate-950 shadow-sm'
+              role="tab"
+              aria-selected={tabMode === 'income'}
+              onClick={() => {
+                setTabMode('income');
+                setError('');
+              }}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition ${
+                tabMode === 'income'
+                  ? 'bg-emerald-600 text-white shadow-sm'
                   : 'text-ink-secondary hover:text-ink'
               }`}
             >
-              <Clock className="w-4 h-4" />
-              A pagar
+              <ArrowUpCircle className="w-4 h-4" />
+              Entrada
             </button>
           </div>
+        )}
 
-          {/* Valor */}
-          <div>
-            <label
-              htmlFor="expense-amount"
-              className="block text-xs font-bold text-ink-secondary mb-1.5 text-center"
-            >
-              {status === 'pendente' ? 'Qual o valor da conta?' : 'Quanto você gastou?'}
-            </label>
-            <CurrencyInput
-              id="expense-amount"
-              value={amount}
-              onChange={(v) => {
-                setAmount(v);
-                if (error) setError('');
-              }}
-              large
-              autoFocus
-            />
-            <p className="text-[11px] text-ink-muted text-center mt-1">
-              Digite os números (ex: 2590 vira R$ 25,90)
-            </p>
-            {error && <p className="text-xs font-bold text-rose-500 text-center mt-1.5">{error}</p>}
-          </div>
-
-          {/* Descrição */}
-          <div>
-            <label
-              htmlFor="expense-desc"
-              className="block text-xs font-bold text-ink-secondary mb-1.5"
-            >
-              O que foi?
-            </label>
-            <input
-              id="expense-desc"
-              type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Ex: Almoço, Mercado, Conta de luz..."
-              maxLength={60}
-              className="w-full rounded-xl bg-subtle border border-line px-3.5 py-2.5 text-base font-medium text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent focus:bg-card transition"
-            />
-          </div>
-
-          {/* Categoria */}
-          <div>
-            <span className="block text-xs font-bold text-ink-secondary mb-1.5">
-              Em qual área entra?
-            </span>
-            <div className="grid grid-cols-3 gap-2">
-              {CATEGORIES.map((cat) => {
-                const selected = category === cat.key;
-                return (
-                  <button
-                    key={cat.key}
-                    type="button"
-                    onClick={() => setCategory(cat.key)}
-                    className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border-2 text-center transition ${
-                      selected
-                        ? 'border-accent bg-accent-soft text-accent-soft-ink'
-                        : 'border-line bg-card text-ink-secondary hover:bg-subtle'
-                    }`}
-                  >
-                    <CategoryIcon category={cat.key} className="w-5 h-5" />
-                    <span className="text-xs font-bold leading-tight">{cat.shortLabel}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Meio de pagamento */}
-          <div>
-            <span className="block text-xs font-bold text-ink-secondary mb-1.5">
-              {status === 'pendente' ? 'Como pretende pagar?' : 'Como você pagou?'}
-            </span>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {PAYMENT_METHODS.map((method) => {
-                const selected = paymentMethod === method;
-                return (
-                  <button
-                    key={method}
-                    type="button"
-                    onClick={() => setPaymentMethod(method)}
-                    className={`flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-2xl border-2 text-xs font-bold transition ${
-                      selected
-                        ? 'border-accent bg-accent-soft text-accent-soft-ink'
-                        : 'border-line bg-card text-ink-secondary hover:bg-subtle'
-                    }`}
-                  >
-                    <PaymentIcon method={method} className="w-4 h-4" />
-                    <span>{method}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Data */}
-          <div>
-            <label
-              htmlFor="expense-date"
-              className="block text-xs font-bold text-ink-secondary mb-1.5"
-            >
-              {status === 'pendente' ? 'Data de vencimento' : 'Data do gasto'}
-            </label>
-            <input
-              id="expense-date"
-              type="date"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              className="w-full rounded-xl bg-subtle border border-line px-3.5 py-2.5 text-base font-semibold text-ink focus:outline-none focus:border-accent focus:bg-card transition"
-            />
-          </div>
-
-          {/* Anexo em Blob separado */}
-          <div>
-            <span className="block text-xs font-bold text-ink-secondary mb-1.5">
-              Comprovante ou boleto/conta (opcional)
-            </span>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*,application/pdf"
-              onChange={handleAttachmentSelect}
-              className="hidden"
-            />
-
-            {!attachmentMeta ? (
-              <button
-                type="button"
-                disabled={isCompressing}
-                onClick={() => fileInputRef.current?.click()}
-                className="w-full flex items-center justify-center gap-2.5 rounded-2xl border-2 border-dashed border-line hover:border-accent bg-subtle/60 hover:bg-accent-soft/40 px-4 py-3.5 text-xs sm:text-sm font-bold text-ink-secondary transition"
-              >
-                {isCompressing ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin text-accent-soft-ink" />
-                    <span>Comprimindo comprovante...</span>
-                  </>
-                ) : (
-                  <>
-                    <Camera className="w-5 h-5 text-accent-soft-ink shrink-0" />
-                    <span>Anexar conta ou comprovante (Foto ou PDF)</span>
-                  </>
-                )}
-              </button>
-            ) : (
-              <div className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-elevated p-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  {attachmentMeta.mimeType === 'application/pdf' || !previewUrl ? (
-                    <div className="w-12 h-12 rounded-xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
-                      <FileText className="w-6 h-6" />
-                    </div>
-                  ) : (
-                    <img
-                      src={previewUrl}
-                      alt="Prévia do comprovante"
-                      className="w-12 h-12 rounded-xl object-cover border border-line bg-white shrink-0"
-                    />
-                  )}
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-ink truncate flex items-center gap-1">
-                      <Paperclip className="w-3.5 h-3.5 text-accent-soft-ink shrink-0" />
-                      <span className="truncate">{attachmentMeta.name}</span>
-                    </p>
-                    <p className="text-[11px] text-ink-muted">
-                      {formatFileSize(attachmentMeta.sizeBytes)} • Otimizado
-                    </p>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {tabMode === 'expense' ? (
+            <>
+              {/* Chips "Mais usados" */}
+              {!editingExpense && quickPresets.length > 0 && (
+                <div>
+                  <span className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-ink-muted mb-1.5">
+                    <Zap className="w-3 h-3 text-accent-soft-ink" />
+                    Mais usados (1 toque)
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {quickPresets.map((preset) => {
+                      const isSelected =
+                        description.toLowerCase() === preset.label.toLowerCase() &&
+                        category === preset.category;
+                      return (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => handleApplyQuickPreset(preset)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                            isSelected
+                              ? 'border-accent bg-accent-soft text-accent-soft-ink'
+                              : 'border-line bg-subtle text-ink-secondary hover:text-ink'
+                          }`}
+                        >
+                          <CategoryIcon category={preset.category} className="w-3.5 h-3.5" />
+                          <span className="truncate max-w-[130px]">{preset.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
+              )}
 
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="text-xs font-bold text-accent-soft-ink px-2.5 py-1.5 rounded-xl hover:bg-subtle transition"
-                  >
-                    Trocar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAttachmentMeta(undefined);
-                      setPendingBlob(undefined);
-                    }}
-                    className="p-2 rounded-xl text-rose-500 hover:bg-rose-500/10 transition"
-                    aria-label="Remover comprovante"
-                    title="Remover comprovante"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+              {/* Seletor Pago vs A pagar */}
+              <div
+                className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-subtle border border-line"
+                role="group"
+                aria-label="Situação do pagamento"
+              >
+                <button
+                  type="button"
+                  onClick={() => setStatus('pago')}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${
+                    status === 'pago'
+                      ? 'bg-accent text-accent-fg shadow-sm'
+                      : 'text-ink-secondary hover:text-ink'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  Pago
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStatus('pendente')}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${
+                    status === 'pendente'
+                      ? 'bg-amber-500 text-slate-950 shadow-sm'
+                      : 'text-ink-secondary hover:text-ink'
+                  }`}
+                >
+                  <Clock className="w-4 h-4" />
+                  A pagar
+                </button>
+              </div>
+
+              {/* Checkbox discreto de Valor aproximado para contas variáveis */}
+              {status === 'pendente' && (
+                <label className="flex items-center gap-2.5 rounded-2xl bg-subtle/80 border border-line px-3.5 py-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={isEstimated}
+                    onChange={(e) => setIsEstimated(e.target.checked)}
+                    className="w-4 h-4 rounded accent-amber-500 shrink-0"
+                  />
+                  <span className="text-xs font-semibold text-ink-secondary">
+                    Valor aproximado <span className="text-ink-muted">(ex.: conta de luz, água ou gás)</span>
+                  </span>
+                </label>
+              )}
+
+              {/* Valor */}
+              <div>
+                <label
+                  htmlFor="tx-amount"
+                  className="block text-xs font-bold text-ink-secondary mb-1.5 text-center"
+                >
+                  {status === 'pendente'
+                    ? isEstimated
+                      ? 'Qual o valor aproximado da conta?'
+                      : 'Qual o valor da conta?'
+                    : 'Quanto você gastou?'}
+                </label>
+                <CurrencyInput
+                  id="tx-amount"
+                  value={amount}
+                  onChange={(v) => {
+                    setAmount(v);
+                    if (error) setError('');
+                  }}
+                  large
+                  autoFocus
+                />
+                <p className="text-[11px] text-ink-muted text-center mt-1">
+                  Digite os números (ex: 2590 vira R$ 25,90)
+                </p>
+                {error && (
+                  <p className="text-xs font-bold text-rose-500 text-center mt-1.5">{error}</p>
+                )}
+              </div>
+
+              {/* Descrição */}
+              <div>
+                <label
+                  htmlFor="expense-desc"
+                  className="block text-xs font-bold text-ink-secondary mb-1.5"
+                >
+                  O que foi?
+                </label>
+                <input
+                  id="expense-desc"
+                  type="text"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Ex: Almoço, Mercado, Conta de luz..."
+                  maxLength={60}
+                  className="w-full rounded-xl bg-subtle border border-line px-3.5 py-2.5 text-base font-medium text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent focus:bg-card transition"
+                />
+              </div>
+
+              {/* Categoria */}
+              <div>
+                <span className="block text-xs font-bold text-ink-secondary mb-1.5">
+                  Em qual área entra?
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {CATEGORIES.map((cat) => {
+                    const selected = category === cat.key;
+                    return (
+                      <button
+                        key={cat.key}
+                        type="button"
+                        onClick={() => setCategory(cat.key)}
+                        className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border-2 text-center transition ${
+                          selected
+                            ? 'border-accent bg-accent-soft text-accent-soft-ink'
+                            : 'border-line bg-card text-ink-secondary hover:bg-subtle'
+                        }`}
+                      >
+                        <CategoryIcon category={cat.key} className="w-5 h-5" />
+                        <span className="text-xs font-bold leading-tight">{cat.shortLabel}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
-            )}
-          </div>
 
-          <button
-            type="submit"
-            disabled={isCompressing}
-            className="w-full flex items-center justify-center gap-2 bg-accent hover:bg-accent-hover active:scale-[0.99] text-accent-fg font-bold text-base py-3.5 rounded-2xl shadow-md transition disabled:opacity-50"
-          >
-            <Check className="w-5 h-5" />
-            {editingExpense
-              ? 'Salvar alterações'
-              : status === 'pendente'
-                ? 'Salvar conta a pagar'
-                : 'Salvar gasto'}
-          </button>
+              {/* Meio de pagamento */}
+              <div>
+                <span className="block text-xs font-bold text-ink-secondary mb-1.5">
+                  {status === 'pendente' ? 'Como pretende pagar?' : 'Como você pagou?'}
+                </span>
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                  {PAYMENT_METHODS.map((method) => {
+                    const selected = paymentMethod === method;
+                    return (
+                      <button
+                        key={method}
+                        type="button"
+                        onClick={() => setPaymentMethod(method)}
+                        className={`flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-2xl border-2 text-xs font-bold transition ${
+                          selected
+                            ? 'border-accent bg-accent-soft text-accent-soft-ink'
+                            : 'border-line bg-card text-ink-secondary hover:bg-subtle'
+                        }`}
+                      >
+                        <PaymentIcon method={method} className="w-4 h-4 shrink-0" />
+                        <span className="truncate">{method}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Parcelamento no Cartão de Crédito (apenas na criação) */}
+              {!editingExpense && paymentMethod === 'Crédito' && (
+                <div className="rounded-2xl bg-elevated border border-line p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-ink">
+                      Em quantas vezes no cartão?
+                    </span>
+                    <select
+                      value={installmentCount}
+                      onChange={(e) => setInstallmentCount(Number(e.target.value) || 1)}
+                      aria-label="Número de parcelas"
+                      className="rounded-xl bg-card border border-line px-2.5 py-1 text-base sm:text-xs font-extrabold text-ink focus:outline-none focus:border-accent"
+                    >
+                      {Array.from({ length: 24 }, (_, idx) => idx + 1).map((n) => (
+                        <option key={n} value={n}>
+                          {n === 1 ? '1x (à vista)' : `${n}x`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {[1, 2, 3, 6, 10, 12].map((presetN) => {
+                      const active = installmentCount === presetN;
+                      return (
+                        <button
+                          key={presetN}
+                          type="button"
+                          onClick={() => setInstallmentCount(presetN)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                            active
+                              ? 'border-accent bg-accent-soft text-accent-soft-ink'
+                              : 'border-line bg-card text-ink-secondary hover:bg-subtle'
+                          }`}
+                        >
+                          {presetN === 1 ? '1x à vista' : `${presetN}x`}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {installmentCount > 1 && (
+                    <div className="space-y-2.5 pt-1 border-t border-line-subtle">
+                      <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-subtle border border-line">
+                        <button
+                          type="button"
+                          onClick={() => setInstallmentMode('total')}
+                          className={`py-1.5 px-2 rounded-lg text-[11px] font-extrabold transition ${
+                            installmentMode === 'total'
+                              ? 'bg-card text-ink shadow-sm'
+                              : 'text-ink-secondary hover:text-ink'
+                          }`}
+                        >
+                          Digitei o valor total
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setInstallmentMode('per_installment')}
+                          className={`py-1.5 px-2 rounded-lg text-[11px] font-extrabold transition ${
+                            installmentMode === 'per_installment'
+                              ? 'bg-card text-ink shadow-sm'
+                              : 'text-ink-secondary hover:text-ink'
+                          }`}
+                        >
+                          Digitei o valor da parcela
+                        </button>
+                      </div>
+
+                      {amount > 0 && (
+                        <p className="text-xs font-semibold text-ink-secondary leading-relaxed">
+                          {installmentMode === 'total' ? (
+                            <>
+                              Serão <strong>{installmentCount}x</strong> de{' '}
+                              <strong className="text-accent-soft-ink">
+                                {formatCurrency(amount / installmentCount)}
+                              </strong>{' '}
+                              (1ª neste mês e as próximas {installmentCount - 1} já lançadas como{' '}
+                              <em>A pagar</em> nos meses seguintes).
+                            </>
+                          ) : (
+                            <>
+                              Serão <strong>{installmentCount}x</strong> de{' '}
+                              <strong className="text-accent-soft-ink">
+                                {formatCurrency(amount)}
+                              </strong>{' '}
+                              (total de <strong>{formatCurrency(amount * installmentCount)}</strong>{' '}
+                              distribuído nos próximos meses).
+                            </>
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Data */}
+              <div>
+                <label
+                  htmlFor="expense-date"
+                  className="block text-xs font-bold text-ink-secondary mb-1.5"
+                >
+                  {status === 'pendente' ? 'Data de vencimento' : 'Data do gasto'}
+                </label>
+                <input
+                  id="expense-date"
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="w-full rounded-xl bg-subtle border border-line px-3.5 py-2.5 text-base font-semibold text-ink focus:outline-none focus:border-accent focus:bg-card transition"
+                />
+              </div>
+
+              {/* Anexo em Blob separado */}
+              <div>
+                <span className="block text-xs font-bold text-ink-secondary mb-1.5">
+                  Comprovante ou boleto/conta (opcional)
+                </span>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*,application/pdf"
+                  onChange={handleAttachmentSelect}
+                  className="hidden"
+                />
+
+                {!attachmentMeta ? (
+                  <button
+                    type="button"
+                    disabled={isCompressing}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-full flex items-center justify-center gap-2.5 rounded-2xl border-2 border-dashed border-line hover:border-accent bg-subtle/60 hover:bg-accent-soft/40 px-4 py-3.5 text-xs sm:text-sm font-bold text-ink-secondary transition"
+                  >
+                    {isCompressing ? (
+                      <>
+                        <Loader2 className="w-5 h-5 animate-spin text-accent-soft-ink" />
+                        <span>Comprimindo comprovante...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Camera className="w-5 h-5 text-accent-soft-ink shrink-0" />
+                        <span>Anexar conta ou comprovante (Foto ou PDF)</span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <div className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-elevated p-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      {attachmentMeta.mimeType === 'application/pdf' || !previewUrl ? (
+                        <div className="w-12 h-12 rounded-xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
+                          <FileText className="w-6 h-6" />
+                        </div>
+                      ) : (
+                        <img
+                          src={previewUrl}
+                          alt="Prévia do comprovante"
+                          className="w-12 h-12 rounded-xl object-cover border border-line bg-white shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-ink truncate flex items-center gap-1">
+                          <Paperclip className="w-3.5 h-3.5 text-accent-soft-ink shrink-0" />
+                          <span className="truncate">{attachmentMeta.name}</span>
+                        </p>
+                        <p className="text-[11px] text-ink-muted">
+                          {formatFileSize(attachmentMeta.sizeBytes)} • Otimizado
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="text-xs font-bold text-accent-soft-ink px-2.5 py-1.5 rounded-xl hover:bg-subtle transition"
+                      >
+                        Trocar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAttachmentMeta(undefined);
+                          setPendingBlob(undefined);
+                        }}
+                        className="p-2 rounded-xl text-rose-500 hover:bg-rose-500/10 transition"
+                        aria-label="Remover comprovante"
+                        title="Remover comprovante"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={isCompressing}
+                className="w-full flex items-center justify-center gap-2 bg-accent hover:bg-accent-hover active:scale-[0.99] text-accent-fg font-bold text-base py-3.5 rounded-2xl shadow-md transition disabled:opacity-50"
+              >
+                <Check className="w-5 h-5" />
+                {editingExpense
+                  ? 'Salvar alterações'
+                  : status === 'pendente'
+                    ? 'Salvar conta a pagar'
+                    : 'Salvar gasto'}
+              </button>
+            </>
+          ) : (
+            <>
+              {/* ABA ENTRADA */}
+              {/* Status: Recebido vs Previsto */}
+              <div
+                className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-subtle border border-line"
+                role="group"
+                aria-label="Situação da entrada"
+              >
+                <button
+                  type="button"
+                  onClick={() => setIncomeStatus('recebido')}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${
+                    incomeStatus === 'recebido'
+                      ? 'bg-emerald-600 text-white shadow-sm'
+                      : 'text-ink-secondary hover:text-ink'
+                  }`}
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  Recebido
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIncomeStatus('previsto')}
+                  className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${
+                    incomeStatus === 'previsto'
+                      ? 'bg-amber-500 text-slate-950 shadow-sm'
+                      : 'text-ink-secondary hover:text-ink'
+                  }`}
+                >
+                  <Clock className="w-4 h-4" />
+                  Previsto
+                </button>
+              </div>
+
+              {/* Valor da Entrada */}
+              <div>
+                <label
+                  htmlFor="tx-amount"
+                  className="block text-xs font-bold text-ink-secondary mb-1.5 text-center"
+                >
+                  {incomeStatus === 'previsto'
+                    ? 'Quanto você espera receber?'
+                    : 'Quanto entrou?'}
+                </label>
+                <CurrencyInput
+                  id="tx-amount"
+                  value={amount}
+                  onChange={(v) => {
+                    setAmount(v);
+                    if (error) setError('');
+                  }}
+                  large
+                  autoFocus
+                />
+                <p className="text-[11px] text-ink-muted text-center mt-1">
+                  Esse valor soma nas entradas somente deste mês
+                </p>
+                {error && (
+                  <p className="text-xs font-bold text-rose-500 text-center mt-1.5">{error}</p>
+                )}
+              </div>
+
+              {/* Chips rápidos de Entrada */}
+              <div>
+                <span className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-ink-muted mb-1.5">
+                  <Sparkles className="w-3 h-3 text-emerald-500" />
+                  Atalhos rápidos
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_INCOME_CHIPS.map((chip) => {
+                    const active =
+                      description.trim().toLowerCase() === chip.label.toLowerCase();
+                    return (
+                      <button
+                        key={chip.label}
+                        type="button"
+                        onClick={() => handleApplyIncomeChip(chip)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                          active
+                            ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
+                            : 'border-line bg-subtle text-ink-secondary hover:text-ink'
+                        }`}
+                      >
+                        {chip.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Descrição da Entrada */}
+              <div>
+                <label
+                  htmlFor="income-desc"
+                  className="block text-xs font-bold text-ink-secondary mb-1.5"
+                >
+                  Descrição
+                </label>
+                <input
+                  id="income-desc"
+                  type="text"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Ex: Salário, Freela, Pix recebido..."
+                  maxLength={60}
+                  className="w-full rounded-xl bg-subtle border border-line px-3.5 py-2.5 text-base font-medium text-ink placeholder:text-ink-muted focus:outline-none focus:border-emerald-500 focus:bg-card transition"
+                />
+              </div>
+
+              {/* Tipo / Tag da Entrada */}
+              <div>
+                <span className="block text-xs font-bold text-ink-secondary mb-1.5">
+                  Tipo de entrada
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {INCOME_TAGS.map((tagItem) => {
+                    const selected = incomeTag === tagItem;
+                    return (
+                      <button
+                        key={tagItem}
+                        type="button"
+                        onClick={() => setIncomeTag(tagItem)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                          selected
+                            ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
+                            : 'border-line bg-card text-ink-secondary hover:bg-subtle'
+                        }`}
+                      >
+                        {tagItem}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Data */}
+              <div>
+                <label
+                  htmlFor="income-date"
+                  className="block text-xs font-bold text-ink-secondary mb-1.5"
+                >
+                  {incomeStatus === 'previsto' ? 'Data prevista' : 'Data do recebimento'}
+                </label>
+                <input
+                  id="income-date"
+                  type="date"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="w-full rounded-xl bg-subtle border border-line px-3.5 py-2.5 text-base font-semibold text-ink focus:outline-none focus:border-emerald-500 focus:bg-card transition"
+                />
+              </div>
+
+              {/* Toggle: Recebo todo mês */}
+              {!editingIncome && (
+                <label className="flex items-center justify-between gap-3 rounded-2xl bg-subtle/80 border border-line px-3.5 py-3 cursor-pointer select-none">
+                  <div className="flex items-center gap-2.5">
+                    <CalendarClock className="w-4 h-4 text-emerald-500 shrink-0" />
+                    <div>
+                      <span className="block text-xs font-extrabold text-ink">
+                        Recebo todo mês
+                      </span>
+                      <span className="block text-[11px] text-ink-muted">
+                        Salva nos itens mensais para lançar em 1 toque nos próximos meses
+                      </span>
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={repeatMonthlyIncome}
+                    onChange={(e) => setRepeatMonthlyIncome(e.target.checked)}
+                    className="w-4 h-4 rounded accent-emerald-600 shrink-0"
+                  />
+                </label>
+              )}
+
+              <button
+                type="submit"
+                className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-base py-3.5 rounded-2xl shadow-md transition"
+              >
+                <Check className="w-5 h-5" />
+                {editingIncome
+                  ? 'Salvar alterações'
+                  : incomeStatus === 'previsto'
+                    ? 'Salvar entrada prevista'
+                    : 'Salvar entrada'}
+              </button>
+            </>
+          )}
         </form>
       </div>
     </div>

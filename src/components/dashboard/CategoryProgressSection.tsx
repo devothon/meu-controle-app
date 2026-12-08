@@ -5,7 +5,8 @@ import { CategoryIcon } from '../CategoryIcon';
 
 interface CategoryProgressSectionProps {
   spentByCategory: Record<CategoryKey, number>;
-  plan: MonthPlan;
+  plan: MonthPlan; // Já resolvido em Reais (R$)
+  rawPlan?: MonthPlan; // Mantém % configurada caso budgetMode === 'percent'
   isDark: boolean;
   privacyMode: boolean;
 }
@@ -38,9 +39,12 @@ function getSemaphoreClasses(status: TrafficStatus, isDark: boolean) {
 export function CategoryProgressSection({
   spentByCategory,
   plan,
+  rawPlan,
   isDark,
   privacyMode,
 }: CategoryProgressSectionProps) {
+  const isPercentMode = rawPlan?.budgetMode === 'percent';
+
   return (
     <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm space-y-4">
       <div>
@@ -56,6 +60,7 @@ export function CategoryProgressSection({
         {CATEGORIES.map((cat) => {
           const spent = spentByCategory[cat.key];
           const limit = plan.limits[cat.key] || 0;
+          const configuredPct = isPercentMode ? rawPlan?.limits[cat.key] || 0 : null;
           const remaining = limit - spent;
           const pct = limit > 0 ? Math.round((spent / limit) * 100) : spent > 0 ? 100 : 0;
           const barWidth = Math.min(Math.max(pct, 0), 100);
@@ -73,9 +78,16 @@ export function CategoryProgressSection({
                     <CategoryIcon category={cat.key} className="w-5 h-5" />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-sm sm:text-base font-bold text-ink truncate">
-                      {cat.label}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-sm sm:text-base font-bold text-ink truncate">
+                        {cat.label}
+                      </p>
+                      {configuredPct !== null && (
+                        <span className="text-[10px] font-bold bg-subtle text-ink-muted px-2 py-0.5 rounded-full">
+                          {configuredPct}% das entradas
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs text-ink-muted">
                       <strong className="text-ink-secondary">
                         {formatCurrency(spent, privacyMode)}

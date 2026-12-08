@@ -1,4 +1,14 @@
-import { AlertTriangle, Check, CheckSquare, EyeOff, Sparkles, Square } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  CheckSquare,
+  EyeOff,
+  Link2,
+  Link2Off,
+  Sparkles,
+  Square,
+} from 'lucide-react';
 import { CATEGORIES, PAYMENT_METHODS } from '../../data/initialData';
 import { ParsedStatementItem } from '../../services/statementParser';
 import { CategoryKey, ConfidenceLevel, PaymentMethod } from '../../types';
@@ -10,6 +20,7 @@ interface ImportReviewRowProps {
   isFromIgnoredList?: boolean;
   privacyMode?: boolean;
   onToggleSelect: (tempId: string) => void;
+  onToggleReconcile?: (tempId: string) => void;
   onChangeDescription: (tempId: string, description: string) => void;
   onChangeCategory: (item: ParsedStatementItem, category: CategoryKey) => void;
   onChangePaymentMethod: (tempId: string, method: PaymentMethod) => void;
@@ -46,18 +57,24 @@ export function ImportReviewRow({
   isFromIgnoredList = false,
   privacyMode = false,
   onToggleSelect,
+  onToggleReconcile,
   onChangeDescription,
   onChangeCategory,
   onChangePaymentMethod,
   onIgnoreAlways,
 }: ImportReviewRowProps) {
+  const matched = item.matchedPendingExpense;
+  const isReconciling = Boolean(matched && item.reconcileEnabled);
+
   return (
     <div
       className={`rounded-2xl border p-3.5 space-y-2.5 transition ${
         item.selected
-          ? item.confidence === 'low' && !isFromIgnoredList
-            ? 'bg-card border-amber-500/40 shadow-sm'
-            : 'bg-card border-line shadow-sm'
+          ? isReconciling
+            ? 'bg-card border-emerald-500/45 shadow-sm'
+            : item.confidence === 'low' && !isFromIgnoredList
+              ? 'bg-card border-amber-500/40 shadow-sm'
+              : 'bg-card border-line shadow-sm'
           : 'bg-subtle/40 border-line-subtle opacity-70'
       }`}
     >
@@ -77,7 +94,14 @@ export function ImportReviewRow({
           </button>
 
           {!isFromIgnoredList ? (
-            <ConfidenceBadge confidence={item.confidence} />
+            isReconciling ? (
+              <span className="inline-flex items-center gap-1 text-[11px] font-extrabold bg-emerald-500/15 text-emerald-500 border border-emerald-500/30 px-2 py-0.5 rounded-full">
+                <CheckCircle2 className="w-3 h-3" />
+                Conciliado
+              </span>
+            ) : (
+              <ConfidenceBadge confidence={item.confidence} />
+            )
           ) : (
             <span className="text-[11px] font-semibold bg-subtle text-ink-muted px-2 py-0.5 rounded-full">
               {item.ignoreReason || 'Movimentação ignorada'}
@@ -104,35 +128,88 @@ export function ImportReviewRow({
         </div>
       </div>
 
-      <input
-        type="text"
-        value={item.description}
-        onChange={(e) => onChangeDescription(item.tempId, e.target.value)}
-        className="w-full rounded-xl bg-subtle border border-line px-3 py-2 text-base font-semibold text-ink focus:outline-none focus:border-accent focus:bg-card transition"
-        aria-label="Descrição do lançamento"
-      />
+      {/* Selo visual alternável de Conciliação Automática com Conta A Pagar */}
+      {matched && !isFromIgnoredList && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs border transition ${
+            isReconciling
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-ink'
+              : 'bg-subtle border-line text-ink-muted'
+          }`}
+        >
+          <span className="flex items-center gap-1.5 font-semibold">
+            {isReconciling ? (
+              <>
+                <Link2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                <span>
+                  Quita conta pendente: <strong>{matched.description}</strong> (
+                  {matched.isEstimated ? '~' : ''}
+                  {formatCurrency(matched.currentAmount, privacyMode)} →{' '}
+                  <strong className="text-emerald-500">
+                    {formatCurrency(item.amount, privacyMode)}
+                  </strong>
+                  )
+                </span>
+              </>
+            ) : (
+              <>
+                <Link2Off className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  Importar como gasto novo (sem quitar <strong>{matched.description}</strong>)
+                </span>
+              </>
+            )}
+          </span>
+
+          {onToggleReconcile && (
+            <button
+              type="button"
+              onClick={() => onToggleReconcile(item.tempId)}
+              className="text-[11px] font-extrabold text-accent-soft-ink hover:underline shrink-0"
+            >
+              {isReconciling ? 'Importar separado' : 'Quitar conta pendente'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {!isReconciling && (
+        <input
+          type="text"
+          value={item.description}
+          onChange={(e) => onChangeDescription(item.tempId, e.target.value)}
+          className="w-full rounded-xl bg-subtle border border-line px-3 py-2 text-base font-semibold text-ink focus:outline-none focus:border-accent focus:bg-card transition"
+          aria-label="Descrição do lançamento"
+        />
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {CATEGORIES.map((cat) => {
-            const active = item.category === cat.key;
-            return (
-              <button
-                key={cat.key}
-                type="button"
-                onClick={() => onChangeCategory(item, cat.key)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold border transition ${
-                  active
-                    ? 'border-accent bg-accent-soft text-accent-soft-ink'
-                    : 'border-line bg-subtle text-ink-muted hover:text-ink'
-                }`}
-              >
-                <CategoryIcon category={cat.key} className="w-3.5 h-3.5" />
-                {cat.shortLabel}
-              </button>
-            );
-          })}
-        </div>
+        {!isReconciling ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {CATEGORIES.map((cat) => {
+              const active = item.category === cat.key;
+              return (
+                <button
+                  key={cat.key}
+                  type="button"
+                  onClick={() => onChangeCategory(item, cat.key)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-bold border transition ${
+                    active
+                      ? 'border-accent bg-accent-soft text-accent-soft-ink'
+                      : 'border-line bg-subtle text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  <CategoryIcon category={cat.key} className="w-3.5 h-3.5" />
+                  {cat.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <span className="text-[11px] text-ink-muted font-medium">
+            Original no extrato: {item.rawDescription}
+          </span>
+        )}
 
         <select
           value={item.paymentMethod}

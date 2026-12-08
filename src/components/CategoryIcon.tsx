@@ -1,4 +1,13 @@
-import { Banknote, Barcode, CreditCard, Home, QrCode, ShoppingBag, Sparkles } from 'lucide-react';
+import {
+  Banknote,
+  Barcode,
+  CreditCard,
+  Home,
+  QrCode,
+  ShoppingBag,
+  Sparkles,
+  WalletCards,
+} from 'lucide-react';
 import { CategoryKey, PaymentMethod } from '../types';
 
 export function CategoryIcon({
@@ -30,6 +39,8 @@ export function PaymentIcon({
       return <QrCode className={className} />;
     case 'Débito':
       return <CreditCard className={className} />;
+    case 'Crédito':
+      return <WalletCards className={className} />;
     case 'Dinheiro':
       return <Banknote className={className} />;
     case 'Boleto':

@@ -2,9 +2,17 @@ export type ThemeKey = 'azul' | 'roxo' | 'rosa' | 'pb';
 
 export type CategoryKey = 'fixas' | 'rotina' | 'lazer';
 
-export type PaymentMethod = 'Pix' | 'Débito' | 'Dinheiro' | 'Boleto';
+export type PaymentMethod = 'Pix' | 'Débito' | 'Crédito' | 'Dinheiro' | 'Boleto';
 
 export type ExpenseStatus = 'pago' | 'pendente';
+
+export type IncomeStatus = 'recebido' | 'previsto';
+
+export type IncomeTag = 'Salário' | 'Adiantamento' | 'Extra' | '13º / Férias' | 'Outros';
+
+export type RecurringKind = 'expense' | 'income';
+
+export type BudgetMode = 'fixed' | 'percent';
 
 export type YieldType = 'cdi' | 'selic' | 'poupanca' | 'prefixado' | 'nenhum';
 
@@ -34,8 +42,13 @@ export interface Expense extends SyncMetadata {
   category: CategoryKey;
   paymentMethod: PaymentMethod;
   status?: ExpenseStatus; // Padrão: 'pago'
+  isEstimated?: boolean; // Conta variável com valor aproximado até quitar
+  estimatedAmount?: number; // Valor estimado original preservado após pagar
   importHash?: string;
   recurringId?: string;
+  installmentGroupId?: string;
+  installmentNumber?: number;
+  installmentTotal?: number;
   attachmentMeta?: AttachmentMeta;
 }
 
@@ -44,6 +57,10 @@ export interface ExtraIncome extends SyncMetadata {
   date: string; // YYYY-MM-DD
   description: string;
   amount: number;
+  status?: IncomeStatus; // Padrão: 'recebido'
+  tag?: IncomeTag; // Padrão: 'Extra'
+  recurringId?: string;
+  importHash?: string;
 }
 
 export interface RecurringExpense extends SyncMetadata {
@@ -54,6 +71,10 @@ export interface RecurringExpense extends SyncMetadata {
   paymentMethod: PaymentMethod;
   dayOfMonth: number; // 1..31
   active: boolean;
+  kind?: RecurringKind; // Padrão: 'expense'
+  isVariableAmount?: boolean; // Padrão: false
+  matchKeywords?: string[]; // Termos para conciliar no extrato (ex.: ['CEMIG', 'LUZ'])
+  incomeTag?: IncomeTag; // Usado quando kind === 'income'
 }
 
 export interface Investment extends SyncMetadata {
@@ -84,9 +105,10 @@ export interface CategorizationResult {
 }
 
 export interface MonthPlan {
-  salary: number;
-  investmentGoal: number;
-  limits: Record<CategoryKey, number>;
+  salary: number; // Mantido por retrocompatibilidade (0 na v5 após migrar para Entradas)
+  investmentGoal: number; // Valor em R$ (fixed) ou % de 0..100 (percent)
+  limits: Record<CategoryKey, number>; // Valores em R$ (fixed) ou % de 0..100 (percent)
+  budgetMode?: BudgetMode; // Padrão: 'fixed'
 }
 
 export interface AppData {

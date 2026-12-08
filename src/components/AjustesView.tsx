@@ -1,33 +1,43 @@
 import {
   AlertTriangle,
+  ArrowUpCircle,
+  CalendarClock,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Cloud,
+  DollarSign,
   Download,
   EyeOff,
   LogOut,
   Palette,
+  Percent,
   PiggyBank,
+  Plus,
   RefreshCw,
   RotateCcw,
   Sparkles,
   Trash2,
   Upload,
-  Wallet,
 } from 'lucide-react';
 import React, { useRef, useState } from 'react';
 import { CATEGORIES, CATEGORY_MAP, THEMES } from '../data/initialData';
 import { NewRecurringInput } from '../hooks/useFinanceStore';
 import { isCloudConfigured } from '../services/supabase';
 import {
+  BudgetMode,
   CategoryKey,
   CategoryRulesMap,
+  ExtraIncome,
   MonthPlan,
   RecurringExpense,
   ThemeKey,
 } from '../types';
+import {
+  resolveEffectivePlanAmounts,
+  summarizeMonthIncomes,
+} from '../utils/budgetMath';
 import { formatCurrency, formatMonthLabel } from '../utils/format';
 import { RecurringBillsSection } from './ajustes/RecurringBillsSection';
 import { CategoryIcon } from './CategoryIcon';
@@ -47,14 +57,17 @@ interface AjustesViewProps {
   selectedMonth: string;
   onChangeMonth: (monthKey: string) => void;
   plan: MonthPlan;
+  monthExtraIncomes: ExtraIncome[];
   hasCustomMonthPlan: boolean;
   onSavePlan: (
     targetMonth: string,
     plan: MonthPlan,
     mode: 'month_only' | 'set_default'
   ) => void;
+  onOpenNewIncome: () => void;
   recurringExpenses: RecurringExpense[];
   onAddRecurring: (input: NewRecurringInput) => void;
+  onUpdateRecurring: (updated: RecurringExpense) => void;
   onToggleRecurring: (id: string) => void;
   onDeleteRecurring: (id: string) => void;
   categoryRules: CategoryRulesMap;
@@ -65,6 +78,44 @@ interface AjustesViewProps {
   onImportBackup: (file: File) => Promise<{ ok: boolean; message: string }>;
   onResetAll: () => void;
   onNotify: (msg: string) => void;
+}
+
+function PercentNumberInput({
+  id,
+  value,
+  onChange,
+}: {
+  id?: string;
+  value: number;
+  onChange: (pct: number) => void;
+}) {
+  return (
+    <div className="relative flex items-center">
+      <input
+        id={id}
+        type="number"
+        min={0}
+        max={100}
+        step={1}
+        inputMode="numeric"
+        value={value === 0 ? '' : value}
+        placeholder="0"
+        onChange={(e) => {
+          const raw = e.target.value;
+          if (raw === '') {
+            onChange(0);
+            return;
+          }
+          const parsed = Math.max(0, Math.min(200, Math.round(Number(raw) || 0)));
+          onChange(parsed);
+        }}
+        className="w-full rounded-xl bg-subtle border border-line pl-3.5 pr-9 py-2.5 text-base font-extrabold text-ink text-right focus:outline-none focus:border-accent focus:bg-card transition"
+      />
+      <span className="absolute right-3.5 text-sm font-extrabold text-ink-muted pointer-events-none">
+        %
+      </span>
+    </div>
+  );
 }
 
 export function AjustesView({
@@ -79,10 +130,13 @@ export function AjustesView({
   selectedMonth,
   onChangeMonth,
   plan,
+  monthExtraIncomes,
   hasCustomMonthPlan,
   onSavePlan,
+  onOpenNewIncome,
   recurringExpenses,
   onAddRecurring,
+  onUpdateRecurring,
   onToggleRecurring,
   onDeleteRecurring,
   categoryRules,
@@ -100,14 +154,37 @@ export function AjustesView({
   const [showRulesSection, setShowRulesSection] = useState(false);
 
   const monthLabel = formatMonthLabel(selectedMonth);
+  const budgetMode: BudgetMode = plan.budgetMode === 'percent' ? 'percent' : 'fixed';
+  const isPercentMode = budgetMode === 'percent';
 
-  const totalLimits =
-    (plan.limits.fixas || 0) + (plan.limits.rotina || 0) + (plan.limits.lazer || 0);
-  const totalPlanned = totalLimits + (plan.investmentGoal || 0);
-  const difference = plan.salary - totalPlanned;
-  const exceedsSalary = plan.salary > 0 && difference < 0;
-  const plannedPct =
-    plan.salary > 0 ? Math.min(Math.round((totalPlanned / plan.salary) * 100), 100) : 0;
+  const incomeSummary = summarizeMonthIncomes(monthExtraIncomes, plan.salary);
+  const monthIncomeTotal = incomeSummary.total;
+  const effectiveReaisPlan = resolveEffectivePlanAmounts(plan, monthIncomeTotal);
+
+  const totalConfiguredRaw =
+    (plan.limits.fixas || 0) +
+    (plan.limits.rotina || 0) +
+    (plan.limits.lazer || 0) +
+    (plan.investmentGoal || 0);
+
+  const totalEffectiveReais =
+    (effectiveReaisPlan.limits.fixas || 0) +
+    (effectiveReaisPlan.limits.rotina || 0) +
+    (effectiveReaisPlan.limits.lazer || 0) +
+    (effectiveReaisPlan.investmentGoal || 0);
+
+  const exceedsBudget = isPercentMode
+    ? totalConfiguredRaw > 100
+    : monthIncomeTotal > 0 && totalEffectiveReais > monthIncomeTotal;
+
+  const progressBarPct = isPercentMode
+    ? Math.min(Math.round(totalConfiguredRaw), 100)
+    : monthIncomeTotal > 0
+      ? Math.min(Math.round((totalEffectiveReais / monthIncomeTotal) * 100), 100)
+      : 0;
+
+  const differenceReais = monthIncomeTotal - totalEffectiveReais;
+  const differencePct = 100 - totalConfiguredRaw;
 
   const learnedRuleEntries = Object.entries(categoryRules).sort((a, b) =>
     a[0].localeCompare(b[0])
@@ -116,17 +193,65 @@ export function AjustesView({
   const totalSavedRules = learnedRuleEntries.length + sortedIgnored.length;
 
   const applyPlanUpdate = (nextPlan: MonthPlan) => {
-    onSavePlan(selectedMonth, nextPlan, saveScope);
+    onSavePlan(selectedMonth, { ...nextPlan, salary: 0 }, saveScope);
+  };
+
+  const handleSwitchBudgetMode = (nextMode: BudgetMode) => {
+    if (nextMode === budgetMode) return;
+
+    if (nextMode === 'percent') {
+      const base = monthIncomeTotal > 0 ? monthIncomeTotal : totalConfiguredRaw;
+      if (base > 0) {
+        const toPct = (val: number) => Math.min(100, Math.max(0, Math.round((val / base) * 100)));
+        applyPlanUpdate({
+          salary: 0,
+          budgetMode: 'percent',
+          investmentGoal: toPct(plan.investmentGoal || 0),
+          limits: {
+            fixas: toPct(plan.limits.fixas || 0),
+            rotina: toPct(plan.limits.rotina || 0),
+            lazer: toPct(plan.limits.lazer || 0),
+          },
+        });
+      } else {
+        applyPlanUpdate({
+          salary: 0,
+          budgetMode: 'percent',
+          investmentGoal: 10,
+          limits: { fixas: 50, rotina: 25, lazer: 15 },
+        });
+      }
+      return;
+    }
+
+    // Voltando de '%' para 'R$'
+    const baseReais = monthIncomeTotal > 0 ? monthIncomeTotal : 1800;
+    const toReaisRounded = (pct: number) => Math.round(((pct || 0) / 100) * baseReais);
+    applyPlanUpdate({
+      salary: 0,
+      budgetMode: 'fixed',
+      investmentGoal: toReaisRounded(plan.investmentGoal),
+      limits: {
+        fixas: toReaisRounded(plan.limits.fixas),
+        rotina: toReaisRounded(plan.limits.rotina),
+        lazer: toReaisRounded(plan.limits.lazer),
+      },
+    });
   };
 
   const handleLimitChange = (cat: CategoryKey, value: number) => {
     applyPlanUpdate({
       ...plan,
+      budgetMode,
       limits: {
         ...plan.limits,
         [cat]: value,
       },
     });
+  };
+
+  const handleScrollToRecurring = () => {
+    document.getElementById('recurring-section')?.scrollIntoView({ behavior: 'smooth' });
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -144,7 +269,7 @@ export function AjustesView({
         <div>
           <h1 className="text-xl font-extrabold text-ink">Ajustes e Planejamento</h1>
           <p className="text-xs sm:text-sm text-ink-muted">
-            Personalize cores, planeje seu mês sem bagunçar os anteriores e gerencie contas fixas
+            Personalize cores, escolha limites em R$ ou % e organize o que se repete todo mês
           </p>
         </div>
         <span className="inline-flex items-center gap-1 text-xs font-bold text-accent-soft-ink bg-accent-soft border border-line px-3 py-1 rounded-full shrink-0">
@@ -153,7 +278,7 @@ export function AjustesView({
         </span>
       </div>
 
-      {/* Conta e Sincronização em Nuvem (PC <-> iPhone) */}
+      {/* Conta e Sincronização em Nuvem (PC <-> Celular) */}
       <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -176,7 +301,11 @@ export function AjustesView({
 
           <SyncStatusBadge
             syncState={syncState}
-            onClick={userEmail ? () => void onSyncNow().then((r) => onNotify(r.message)) : onOpenAuthModal}
+            onClick={
+              userEmail
+                ? () => void onSyncNow().then((r) => onNotify(r.message))
+                : onOpenAuthModal
+            }
           />
         </div>
 
@@ -274,21 +403,63 @@ export function AjustesView({
         </div>
       </section>
 
-      {/* Planejamento Desacoplado (Mês Selecionado vs Padrão Futuro) */}
+      {/* Limites e Meta de Investimento Flexíveis (R$ ou %) */}
       <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-extrabold text-ink">Planejamento financeiro</h2>
+            <h2 className="text-base font-extrabold text-ink">
+              Limites e Meta de Investimento
+            </h2>
             <p className="text-xs text-ink-muted">
               {hasCustomMonthPlan
-                ? `Editando valores específicos de ${monthLabel}`
+                ? `Editando planejamento específico de ${monthLabel}`
                 : `Usando seu planejamento padrão em ${monthLabel}`}
             </p>
           </div>
           <MonthSelector selectedMonth={selectedMonth} onChangeMonth={onChangeMonth} />
         </div>
 
-        {/* Toggle Claro de Escopo: Só este mês vs Definir como padrão */}
+        {/* Card amigável explicando Entradas por Mês */}
+        <div className="rounded-2xl bg-emerald-500/[0.07] border border-emerald-500/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0 mt-0.5">
+              <ArrowUpCircle className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs sm:text-sm font-bold text-ink leading-snug">
+                Suas entradas (salário e extras) agora são lançadas por mês — assim um mês
+                diferente nunca bagunça os outros.
+              </p>
+              <p className="text-xs text-ink-muted">
+                Entradas em <strong>{monthLabel}</strong>:{' '}
+                <strong className="text-emerald-500">
+                  {formatCurrency(monthIncomeTotal, privacyMode)}
+                </strong>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenNewIncome}
+              className="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-2 rounded-xl shadow-sm transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Lançar entrada
+            </button>
+            <button
+              type="button"
+              onClick={handleScrollToRecurring}
+              className="inline-flex items-center gap-1.5 bg-card hover:bg-subtle border border-line text-ink text-xs font-bold px-3 py-2 rounded-xl transition"
+            >
+              <CalendarClock className="w-3.5 h-3.5 text-emerald-500" />
+              Entradas mensais
+            </button>
+          </div>
+        </div>
+
+        {/* Seletor de Escopo: Só este mês vs Padrão para os próximos meses */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1.5 rounded-2xl bg-subtle border border-line">
           <button
             type="button"
@@ -311,118 +482,207 @@ export function AjustesView({
                 : 'text-ink-secondary hover:text-ink'
             }`}
           >
-            Definir como padrão para os próximos meses
+            Salvar como meu padrão para os próximos meses
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label
-              htmlFor="plan-salary"
-              className="flex items-center gap-1.5 text-xs font-bold text-ink-secondary mb-1.5"
+        {/* Seletor: Valores fixos (R$) vs Percentual das entradas (%) */}
+        <div className="space-y-1.5">
+          <span className="block text-xs font-bold text-ink-secondary">
+            Como você prefere definir seus limites?
+          </span>
+          <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-subtle border border-line">
+            <button
+              type="button"
+              onClick={() => handleSwitchBudgetMode('fixed')}
+              className={`inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-extrabold transition ${
+                !isPercentMode
+                  ? 'bg-card text-ink border border-line shadow-sm'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
             >
-              <Wallet className="w-4 h-4 text-accent-soft-ink" />
-              Salário líquido de {monthLabel}
-            </label>
-            <CurrencyInput
-              id="plan-salary"
-              value={plan.salary}
-              onChange={(salary) => applyPlanUpdate({ ...plan, salary })}
-            />
-          </div>
+              <DollarSign className="w-3.5 h-3.5 text-accent-soft-ink" />
+              Valores fixos (R$)
+            </button>
 
-          <div>
-            <label
-              htmlFor="plan-inv-goal"
-              className="flex items-center gap-1.5 text-xs font-bold text-ink-secondary mb-1.5"
+            <button
+              type="button"
+              onClick={() => handleSwitchBudgetMode('percent')}
+              className={`inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-extrabold transition ${
+                isPercentMode
+                  ? 'bg-card text-ink border border-line shadow-sm'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
             >
-              <PiggyBank className="w-4 h-4 text-emerald-500" />
-              Meta mensal para guardar / investir
-            </label>
-            <CurrencyInput
-              id="plan-inv-goal"
-              value={plan.investmentGoal}
-              onChange={(investmentGoal) => applyPlanUpdate({ ...plan, investmentGoal })}
-            />
+              <Percent className="w-3.5 h-3.5 text-accent-soft-ink" />
+              Percentual das entradas (%)
+            </button>
           </div>
         </div>
 
+        {/* Meta de Investimento */}
+        <div className="p-4 rounded-2xl bg-elevated border border-line-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
+              <PiggyBank className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-sm font-bold text-ink">Meta mensal para guardar / investir</p>
+              <p className="text-xs text-ink-muted">
+                {isPercentMode
+                  ? `${plan.investmentGoal || 0}% = ${formatCurrency(
+                      effectiveReaisPlan.investmentGoal,
+                      privacyMode
+                    )} neste mês`
+                  : 'Valor reservado antes do saldo disponível para gastar'}
+              </p>
+            </div>
+          </div>
+
+          <div className="sm:w-44">
+            {isPercentMode ? (
+              <PercentNumberInput
+                id="plan-inv-goal"
+                value={plan.investmentGoal || 0}
+                onChange={(investmentGoal) =>
+                  applyPlanUpdate({ ...plan, budgetMode, investmentGoal })
+                }
+              />
+            ) : (
+              <CurrencyInput
+                id="plan-inv-goal"
+                value={plan.investmentGoal || 0}
+                onChange={(investmentGoal) =>
+                  applyPlanUpdate({ ...plan, budgetMode, investmentGoal })
+                }
+              />
+            )}
+          </div>
+        </div>
+
+        {/* Limite mensal por área */}
         <div className="space-y-3 pt-2 border-t border-line-subtle">
           <h3 className="text-sm font-extrabold text-ink">Limite mensal por área</h3>
-          {CATEGORIES.map((cat) => (
-            <div
-              key={cat.key}
-              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-elevated border border-line-subtle"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
-                  <CategoryIcon category={cat.key} className="w-5 h-5" />
+          {CATEGORIES.map((cat) => {
+            const rawVal = plan.limits[cat.key] || 0;
+            const resolvedReais = effectiveReaisPlan.limits[cat.key] || 0;
+            return (
+              <div
+                key={cat.key}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 rounded-2xl bg-elevated border border-line-subtle"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
+                    <CategoryIcon category={cat.key} className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold text-ink">{cat.label}</p>
+                    <p className="text-xs text-ink-muted">
+                      {isPercentMode
+                        ? `${rawVal}% = ${formatCurrency(resolvedReais, privacyMode)} neste mês`
+                        : cat.description}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <p className="text-sm font-bold text-ink">{cat.label}</p>
-                  <p className="text-xs text-ink-muted">{cat.description}</p>
-                </div>
-              </div>
 
-              <div className="sm:w-44">
-                <CurrencyInput
-                  value={plan.limits[cat.key] || 0}
-                  onChange={(val) => handleLimitChange(cat.key, val)}
-                />
+                <div className="sm:w-44">
+                  {isPercentMode ? (
+                    <PercentNumberInput
+                      value={rawVal}
+                      onChange={(val) => handleLimitChange(cat.key, val)}
+                    />
+                  ) : (
+                    <CurrencyInput
+                      value={rawVal}
+                      onChange={(val) => handleLimitChange(cat.key, val)}
+                    />
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
-        {/* Validador Visual */}
+        {/* Validador Visual Inteligente (R$ ou %) */}
         <div
           className={`rounded-2xl p-4 border space-y-2.5 transition ${
-            exceedsSalary
+            exceedsBudget
               ? 'bg-rose-500/10 border-rose-500/30'
               : 'bg-emerald-500/10 border-emerald-500/30'
           }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm font-bold">
-            <span className={exceedsSalary ? 'text-rose-500' : 'text-emerald-500'}>
-              Limites + Meta: {formatCurrency(totalPlanned, privacyMode)}
+            <span className={exceedsBudget ? 'text-rose-500' : 'text-emerald-500'}>
+              {isPercentMode
+                ? `Soma dos percentuais: ${totalConfiguredRaw}% (${formatCurrency(
+                    totalEffectiveReais,
+                    privacyMode
+                  )})`
+                : `Limites + Meta: ${formatCurrency(totalEffectiveReais, privacyMode)}`}
             </span>
             <span className="text-ink-secondary">
-              Salário: {formatCurrency(plan.salary, privacyMode)}
+              Entradas de {monthLabel}: {formatCurrency(monthIncomeTotal, privacyMode)}
             </span>
           </div>
 
           <div className="w-full h-3 bg-subtle rounded-full overflow-hidden">
             <div
               className={`h-full rounded-full transition-all duration-300 ${
-                exceedsSalary ? 'bg-rose-500' : 'bg-emerald-500'
+                exceedsBudget ? 'bg-rose-500' : 'bg-emerald-500'
               }`}
-              style={{ width: `${exceedsSalary ? 100 : plannedPct}%` }}
+              style={{ width: `${exceedsBudget ? 100 : progressBarPct}%` }}
             />
           </div>
 
           <div className="flex items-start gap-2 pt-0.5">
-            {exceedsSalary ? (
+            {isPercentMode ? (
+              exceedsBudget ? (
+                <>
+                  <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                  <p className="text-xs sm:text-sm font-semibold text-ink">
+                    A soma passou <strong className="text-rose-500">{Math.abs(differencePct)}%</strong>{' '}
+                    de 100%. Reduza um pouco algum percentual acima para fechar em até 100%!
+                  </p>
+                </>
+              ) : differencePct > 0 ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                  <p className="text-xs sm:text-sm font-semibold text-ink">
+                    Ótimo! Seu plano usa <strong>{totalConfiguredRaw}%</strong> das entradas e deixa{' '}
+                    <strong className="text-emerald-500">{differencePct}%</strong> (
+                    {formatCurrency(Math.max(0, differenceReais), privacyMode)}) de folga.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                  <p className="text-xs sm:text-sm font-semibold text-ink">
+                    Perfeito! Você distribuiu exatamente 100% das entradas do mês.
+                  </p>
+                </>
+              )
+            ) : exceedsBudget ? (
               <>
                 <AlertTriangle className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
                 <p className="text-xs sm:text-sm font-semibold text-ink">
                   Seus limites + meta passam{' '}
                   <strong className="text-rose-500">
-                    {formatCurrency(Math.abs(difference), privacyMode)}
+                    {formatCurrency(Math.abs(differenceReais), privacyMode)}
                   </strong>{' '}
-                  do seu salário. Reduza um pouco algum valor acima para fechar a conta!
+                  das entradas de {monthLabel}. Reduza um pouco algum valor ou lance novas entradas!
                 </p>
               </>
-            ) : plan.salary <= 0 ? (
+            ) : monthIncomeTotal <= 0 ? (
               <p className="text-xs sm:text-sm font-medium text-ink-muted">
-                Informe seu salário acima para conferir se a soma cabe no mês.
+                Lance suas entradas de {monthLabel} para conferir se a soma dos limites cabe no mês.
               </p>
-            ) : difference > 0 ? (
+            ) : differenceReais > 0 ? (
               <>
                 <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
                 <p className="text-xs sm:text-sm font-semibold text-ink">
-                  Ótimo! Seu plano cabe no salário e ainda sobram{' '}
+                  Ótimo! Seu plano cabe nas entradas de {monthLabel} e ainda sobram{' '}
                   <strong className="text-emerald-500">
-                    {formatCurrency(difference, privacyMode)}
+                    {formatCurrency(differenceReais, privacyMode)}
                   </strong>{' '}
                   livres.
                 </p>
@@ -431,7 +691,7 @@ export function AjustesView({
               <>
                 <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
                 <p className="text-xs sm:text-sm font-semibold text-ink">
-                  Perfeito! Você planejou exatamente 100% do seu salário.
+                  Perfeito! Você planejou exatamente 100% das entradas de {monthLabel}.
                 </p>
               </>
             )}
@@ -439,11 +699,12 @@ export function AjustesView({
         </div>
       </section>
 
-      {/* Seção: Contas Fixas Todo Mês */}
+      {/* Seção: O que se repete todo mês */}
       <RecurringBillsSection
         recurringExpenses={recurringExpenses}
         privacyMode={privacyMode}
         onAddRecurring={onAddRecurring}
+        onUpdateRecurring={onUpdateRecurring}
         onToggleRecurring={onToggleRecurring}
         onDeleteRecurring={onDeleteRecurring}
         onNotify={onNotify}
@@ -618,8 +879,8 @@ export function AjustesView({
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3 bg-rose-500/10 border border-rose-500/30 rounded-2xl p-3.5">
               <p className="text-xs sm:text-sm font-semibold text-ink">
-                Isso apaga todos os gastos, contas recorrentes e aportes para você começar limpo.
-                Confirmar?
+                Isso apaga todos os gastos, entradas, contas recorrentes e aportes para você
+                começar limpo. Confirmar?
               </p>
               <div className="flex items-center gap-2">
                 <button

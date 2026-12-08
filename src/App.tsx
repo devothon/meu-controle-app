@@ -10,16 +10,27 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { lazy, Suspense, useRef, useState } from 'react';
+import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { ActionToast, ToastState } from './components/ActionToast';
 import { DashboardView } from './components/DashboardView';
-import { ExpenseModal } from './components/ExpenseModal';
+import { ExpenseModal, TransactionTabMode } from './components/ExpenseModal';
 import { ExtratoView } from './components/ExtratoView';
 import { MigrationPromptModal } from './components/MigrationPromptModal';
 import { SyncStatusBadge } from './components/SyncStatusBadge';
 import { ThemeQuickPicker } from './components/ThemeQuickPicker';
-import { NewExpenseInput, useFinanceStore } from './hooks/useFinanceStore';
-import { CategoryRulesMap, Expense, TabKey } from './types';
+import {
+  InstallmentPlanInput,
+  NewExpenseInput,
+  NewExtraIncomeInput,
+  StatementImportBatchPayload,
+  useFinanceStore,
+} from './hooks/useFinanceStore';
+import { AttachmentMeta, Expense, ExtraIncome, TabKey } from './types';
+import {
+  resolveEffectivePlanAmounts,
+  summarizeMonthIncomes,
+} from './utils/budgetMath';
+import { formatCurrency } from './utils/format';
 
 const InvestimentosView = lazy(() => import('./components/InvestimentosView'));
 const AjustesView = lazy(() => import('./components/AjustesView'));
@@ -67,6 +78,7 @@ export function App() {
     monthExpenses,
     allExpenses,
     monthExtraIncomes,
+    allExtraIncomes,
     recurringExpenses,
     pendingRecurringForMonth,
     categoryRules,
@@ -76,11 +88,16 @@ export function App() {
     addExpense,
     updateExpense,
     markExpenseAsPaid,
+    settleVariableExpense,
     deleteExpense,
-    importExpensesBatch,
+    deleteInstallmentGroup,
+    importStatementBatch,
     addExtraIncome,
+    updateExtraIncome,
+    markIncomeAsReceived,
     deleteExtraIncome,
     addRecurringExpense,
+    updateRecurringExpense,
     toggleRecurringActive,
     deleteRecurringExpense,
     launchRecurringForSelectedMonth,
@@ -99,10 +116,17 @@ export function App() {
 
   const [activeTab, setActiveTab] = useState<TabKey>('inicio');
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [modalInitialMode, setModalInitialMode] = useState<TransactionTabMode>('expense');
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [editingIncome, setEditingIncome] = useState<ExtraIncome | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  const effectiveMonthPlan = useMemo(() => {
+    const incSummary = summarizeMonthIncomes(monthExtraIncomes, currentPlan.salary);
+    return resolveEffectivePlanAmounts(currentPlan, incSummary.total);
+  }, [monthExtraIncomes, currentPlan]);
 
   const showNotification = (message: string, onUndo?: () => void) => {
     if (toastTimerRef.current) {
@@ -126,20 +150,39 @@ export function App() {
     }
   };
 
-  const handleOpenNew = () => {
+  const handleOpenNewExpense = () => {
     setEditingExpense(null);
+    setEditingIncome(null);
+    setModalInitialMode('expense');
     setIsModalOpen(true);
   };
 
-  const handleOpenEdit = (expense: Expense) => {
+  const handleOpenNewIncome = () => {
+    setEditingExpense(null);
+    setEditingIncome(null);
+    setModalInitialMode('income');
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEditExpense = (expense: Expense) => {
+    setEditingIncome(null);
     setEditingExpense(expense);
+    setModalInitialMode('expense');
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEditIncome = (income: ExtraIncome) => {
+    setEditingExpense(null);
+    setEditingIncome(income);
+    setModalInitialMode('income');
     setIsModalOpen(true);
   };
 
   const handleSaveExpense = async (
     input: NewExpenseInput,
     existingId?: string,
-    newBlob?: Blob
+    newBlob?: Blob,
+    installmentPlan?: InstallmentPlanInput
   ) => {
     if (existingId && editingExpense) {
       await updateExpense(
@@ -152,36 +195,109 @@ export function App() {
       );
       showNotification('Gasto atualizado!');
     } else {
-      await addExpense(input, newBlob);
+      const res = await addExpense(input, newBlob, installmentPlan);
+      if (res.createdCount > 1) {
+        showNotification(
+          `Compra parcelada em ${res.createdCount}x lançada nos próximos meses!`,
+          res.undo
+        );
+      } else {
+        showNotification(
+          input.status === 'pendente'
+            ? input.isEstimated
+              ? 'Conta estimada a pagar anotada!'
+              : 'Conta a pagar anotada!'
+            : 'Gasto salvo com sucesso!'
+        );
+      }
+    }
+  };
+
+  const handleSaveIncome = (
+    input: NewExtraIncomeInput,
+    existingId?: string,
+    options?: { createMonthlyRecurring?: boolean }
+  ) => {
+    if (existingId && editingIncome) {
+      updateExtraIncome({
+        ...editingIncome,
+        ...input,
+        id: existingId,
+      });
+      showNotification('Entrada atualizada!');
+    } else {
+      addExtraIncome(input, options);
       showNotification(
-        input.status === 'pendente' ? 'Conta a pagar anotada!' : 'Gasto salvo com sucesso!'
+        options?.createMonthlyRecurring
+          ? 'Entrada salva e adicionada aos itens mensais!'
+          : input.status === 'previsto'
+            ? 'Entrada prevista anotada!'
+            : 'Entrada somada ao mês!'
       );
+    }
+  };
+
+  const handleSettleVariable = async (
+    expenseId: string,
+    realAmount: number,
+    attachment?: { meta: AttachmentMeta; blob: Blob }
+  ) => {
+    const res = await settleVariableExpense(expenseId, realAmount, attachment);
+    if (typeof res.newRecurringAverage === 'number') {
+      showNotification(
+        `Conta paga! Nova estimativa para o próximo mês: ${formatCurrency(
+          res.newRecurringAverage,
+          privacyMode
+        )}`,
+        res.undo
+      );
+    } else {
+      showNotification('Conta variável quitada com o valor real!', res.undo);
     }
   };
 
   const handleLaunchRecurring = () => {
-    const count = launchRecurringForSelectedMonth();
-    if (count > 0) {
+    const res = launchRecurringForSelectedMonth();
+    if (res.total > 0) {
       showNotification(
-        `${count} ${count === 1 ? 'conta fixa lançada' : 'contas fixas lançadas'} como A pagar!`
+        `${res.total} ${
+          res.total === 1 ? 'item previsto lançado' : 'itens previstos lançados'
+        } neste mês!`
       );
     }
   };
 
-  const handleImportBatch = (
-    items: NewExpenseInput[],
-    learnedRules: CategoryRulesMap,
-    newIgnoredRules: string[]
-  ) => {
-    importExpensesBatch(items, learnedRules, newIgnoredRules);
-    const rulesCount = Object.keys(learnedRules).length;
-    const gastosLabel = `${items.length} ${items.length === 1 ? 'gasto importado' : 'gastos importados'}`;
-    if (rulesCount > 0) {
-      const regrasLabel = `${rulesCount} ${rulesCount === 1 ? 'nova regra aprendida' : 'novas regras aprendidas'}`;
-      showNotification(`${gastosLabel} • ${regrasLabel}`);
-    } else {
-      showNotification(`${gastosLabel} com sucesso!`);
+  const handleImportStatementBatch = (payload: StatementImportBatchPayload) => {
+    importStatementBatch(payload);
+    const parts: string[] = [];
+    if (payload.newExpenses.length > 0) {
+      parts.push(
+        `${payload.newExpenses.length} ${
+          payload.newExpenses.length === 1 ? 'gasto importado' : 'gastos importados'
+        }`
+      );
     }
+    if (payload.reconciledExpenses.length > 0) {
+      parts.push(
+        `${payload.reconciledExpenses.length} ${
+          payload.reconciledExpenses.length === 1 ? 'conta quitada' : 'contas quitadas'
+        }`
+      );
+    }
+    if (payload.newIncomes.length > 0) {
+      parts.push(
+        `${payload.newIncomes.length} ${
+          payload.newIncomes.length === 1 ? 'entrada importada' : 'entradas importadas'
+        }`
+      );
+    }
+    const rulesCount = Object.keys(payload.learnedRules).length;
+    if (rulesCount > 0) {
+      parts.push(
+        `${rulesCount} ${rulesCount === 1 ? 'regra aprendida' : 'regras aprendidas'}`
+      );
+    }
+    showNotification(parts.join(' • ') || 'Extrato importado com sucesso!');
   };
 
   const navItems: { key: TabKey; label: string; icon: typeof Home }[] = [
@@ -222,11 +338,11 @@ export function App() {
 
           <button
             type="button"
-            onClick={handleOpenNew}
+            onClick={handleOpenNewExpense}
             className="w-full flex items-center justify-center gap-2 bg-accent hover:bg-accent-hover active:scale-[0.99] text-accent-fg font-bold text-sm py-3 px-4 rounded-2xl shadow-md transition"
           >
             <Plus className="w-5 h-5" />
-            Novo Gasto
+            Novo Lançamento
           </button>
 
           <nav className="space-y-1.5">
@@ -258,7 +374,6 @@ export function App() {
             <ThemeQuickPicker theme={theme} onChangeTheme={setTheme} />
           </div>
 
-          {/* Indicador Visual de Sincronização na Sidebar */}
           <div className="pt-1">
             <SyncStatusBadge syncState={syncState} onClick={handleSyncBadgeClick} />
           </div>
@@ -309,8 +424,8 @@ export function App() {
                   <div className="flex items-center gap-2">
                     <Sparkles className="w-4 h-4 text-accent-soft-ink shrink-0" />
                     <span>
-                      Você está vendo <strong>dados de exemplo</strong> (com orçamento diário,
-                      contas fixas e CDI).
+                      Você está vendo <strong>dados de exemplo v3.1</strong> (com salário mensal,
+                      conta variável estimada e CDI).
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -351,15 +466,9 @@ export function App() {
                   monthInvestments={monthInvestments}
                   pendingRecurring={pendingRecurringForMonth}
                   onLaunchRecurring={handleLaunchRecurring}
-                  onAddExtraIncome={(input) => {
-                    addExtraIncome(input);
-                    showNotification('Renda extra somada ao mês!');
-                  }}
-                  onDeleteExtraIncome={(id) => {
-                    const undo = deleteExtraIncome(id);
-                    showNotification('Renda extra removida.', undo);
-                  }}
-                  onOpenNewExpense={handleOpenNew}
+                  onOpenNewExpense={handleOpenNewExpense}
+                  onOpenNewIncome={handleOpenNewIncome}
+                  onGoToExtratoIncomes={() => setActiveTab('extrato')}
                   onGoToInvestments={() => setActiveTab('investimentos')}
                 />
               )}
@@ -372,33 +481,45 @@ export function App() {
                   expenses={monthExpenses}
                   allExpenses={allExpenses}
                   monthExtraIncomes={monthExtraIncomes}
+                  allExtraIncomes={allExtraIncomes}
+                  recurringExpenses={recurringExpenses}
                   pendingRecurring={pendingRecurringForMonth}
                   categoryRules={categoryRules}
                   ignoredRules={ignoredRules}
                   onLaunchRecurring={handleLaunchRecurring}
-                  onAddExtraIncome={(input) => {
-                    addExtraIncome(input);
-                    showNotification('Renda extra somada ao mês!');
-                  }}
-                  onDeleteExtraIncome={(id) => {
-                    const undo = deleteExtraIncome(id);
-                    showNotification('Renda extra removida.', undo);
-                  }}
                   onAddIgnoredRule={(key) => {
                     addIgnoredRule(key);
                     showNotification(`"${key}" será ignorado nas próximas importações.`);
                   }}
-                  onEditExpense={handleOpenEdit}
+                  onEditExpense={handleOpenEditExpense}
+                  onEditIncome={handleOpenEditIncome}
                   onMarkAsPaid={(id) => {
                     const undo = markExpenseAsPaid(id);
                     showNotification('Conta marcada como paga!', undo);
+                  }}
+                  onSettleVariableExpense={handleSettleVariable}
+                  onMarkIncomeAsReceived={(id, finalAmount) => {
+                    const undo = markIncomeAsReceived(id, finalAmount);
+                    showNotification('Entrada confirmada como recebida!', undo);
                   }}
                   onDeleteExpense={(id) => {
                     const undo = deleteExpense(id);
                     showNotification('Gasto removido.', undo);
                   }}
-                  onOpenNewExpense={handleOpenNew}
-                  onImportBatch={handleImportBatch}
+                  onDeleteInstallmentGroup={(groupId) => {
+                    const undo = deleteInstallmentGroup(groupId);
+                    showNotification(
+                      'Todas as parcelas dessa compra foram removidas.',
+                      undo
+                    );
+                  }}
+                  onDeleteExtraIncome={(id) => {
+                    const undo = deleteExtraIncome(id);
+                    showNotification('Entrada removida.', undo);
+                  }}
+                  onOpenNewExpense={handleOpenNewExpense}
+                  onOpenNewIncome={handleOpenNewIncome}
+                  onImportStatementBatch={handleImportStatementBatch}
                 />
               )}
 
@@ -413,7 +534,7 @@ export function App() {
                     onSetManualRates={setManualRates}
                     selectedMonth={selectedMonth}
                     onChangeMonth={setSelectedMonth}
-                    investmentGoal={currentPlan.investmentGoal}
+                    investmentGoal={effectiveMonthPlan.investmentGoal}
                     monthInvestments={monthInvestments}
                     allInvestments={allInvestments}
                     onAddInvestment={addInvestment}
@@ -441,10 +562,13 @@ export function App() {
                     selectedMonth={selectedMonth}
                     onChangeMonth={setSelectedMonth}
                     plan={currentPlan}
+                    monthExtraIncomes={monthExtraIncomes}
                     hasCustomMonthPlan={Boolean(monthlyPlans[selectedMonth])}
                     onSavePlan={savePlan}
+                    onOpenNewIncome={handleOpenNewIncome}
                     recurringExpenses={recurringExpenses}
                     onAddRecurring={addRecurringExpense}
+                    onUpdateRecurring={updateRecurringExpense}
                     onToggleRecurring={toggleRecurringActive}
                     onDeleteRecurring={deleteRecurringExpense}
                     categoryRules={categoryRules}
@@ -463,14 +587,14 @@ export function App() {
         </div>
       </main>
 
-      {/* Botão Flutuante Sempre Acessível (+ Novo Gasto) */}
+      {/* Botão Flutuante Sempre Acessível (+ Novo Lançamento) */}
       <button
         type="button"
-        onClick={handleOpenNew}
+        onClick={handleOpenNewExpense}
         className="fixed z-40 right-4 bottom-20 md:right-8 md:bottom-8 inline-flex items-center gap-2 bg-accent hover:bg-accent-hover active:scale-95 text-accent-fg font-bold text-sm px-5 py-3.5 rounded-full shadow-xl transition"
       >
         <Plus className="w-5 h-5" />
-        <span>Novo Gasto</span>
+        <span>Novo Lançamento</span>
       </button>
 
       {/* Barra Inferior Fixa (Mobile Bottom Navigation — 4 abas) */}
@@ -496,16 +620,20 @@ export function App() {
         </div>
       </nav>
 
-      {/* Modal Novo / Editar Gasto */}
+      {/* Modal Unificado Novo / Editar Lançamento (Gasto ou Entrada) */}
       <ExpenseModal
         isOpen={isModalOpen}
+        initialMode={modalInitialMode}
+        selectedMonth={selectedMonth}
         editingExpense={editingExpense}
+        editingIncome={editingIncome}
         allExpenses={allExpenses}
         onClose={() => setIsModalOpen(false)}
-        onSave={handleSaveExpense}
+        onSaveExpense={handleSaveExpense}
+        onSaveIncome={handleSaveIncome}
       />
 
-      {/* Modal de Login / Criar Conta (Lazy) */}
+      {/* Modal de Login / Sincronização na Nuvem */}
       {isAuthModalOpen && (
         <Suspense fallback={null}>
           <AuthModal
@@ -516,24 +644,22 @@ export function App() {
         </Suspense>
       )}
 
-      {/* Diálogo Amigável de Migração no Primeiro Login */}
+      {/* Modal de Migração Segura no Primeiro Login */}
       <MigrationPromptModal
         isOpen={Boolean(migrationPrompt)}
         localRecordsCount={migrationPrompt?.count ?? 0}
         isProcessing={isProcessingMigration}
-        onConfirmMergeLocalToCloud={() => {
-          void confirmMergeLocalToCloud().then(() =>
-            showNotification('Seus lançamentos locais foram enviados para sua conta na nuvem!')
-          );
+        onConfirmMergeLocalToCloud={async () => {
+          await confirmMergeLocalToCloud();
+          showNotification('Dados locais enviados e sincronizados na sua conta!');
         }}
-        onUseOnlyCloudAccount={() => {
-          void useOnlyCloudAccount().then(() =>
-            showNotification('Conta sincronizada a partir da nuvem!')
-          );
+        onUseOnlyCloudAccount={async () => {
+          await useOnlyCloudAccount();
+          showNotification('Carregando apenas os dados da sua conta na nuvem.');
         }}
       />
 
-      {/* Toast com botão Desfazer (Undo) */}
+      {/* Toast com botão "Desfazer" */}
       <ActionToast toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );
