@@ -1,3 +1,4 @@
+import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import {
   CategoryKey,
   CategoryRulesMap,
@@ -63,7 +64,25 @@ export interface StatementParseResult {
   items: ParsedStatementItem[];
   incomeItems: ParsedIncomeStatementItem[];
   ignoredDuplicates: number;
+  rawSampleLines?: string[];
 }
+
+const MAX_STATEMENT_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
+
+const PT_MONTH_MAP: Record<string, string> = {
+  JAN: '01',
+  FEV: '02',
+  MAR: '03',
+  ABR: '04',
+  MAI: '05',
+  JUN: '06',
+  JUL: '07',
+  AGO: '08',
+  SET: '09',
+  OUT: '10',
+  NOV: '11',
+  DEZ: '12',
+};
 
 /**
  * ALGORITMO DE HASH PRESERVADO 100% INTOCADO (garante compatibilidade com Postgres e IndexedDB)
@@ -95,6 +114,11 @@ function parseFlexibleNumber(raw: string): number | null {
   if (!cleaned) return null;
 
   let trailingNegative = false;
+  if (cleaned.startsWith('(') && cleaned.endsWith(')')) {
+    trailingNegative = true;
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+
   if (cleaned.endsWith('-')) {
     trailingNegative = true;
     cleaned = cleaned.slice(0, -1).trim();
@@ -133,7 +157,7 @@ function parseDateToISO(raw: string, fallbackYear: number): string | null {
   const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
   if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
 
-  const brFull = /^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/.exec(trimmed);
+  const brFull = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/.exec(trimmed);
   if (brFull) {
     const d = brFull[1].padStart(2, '0');
     const m = brFull[2].padStart(2, '0');
@@ -152,17 +176,35 @@ function parseDateToISO(raw: string, fallbackYear: number): string | null {
     }
   }
 
+  const ptMonthMatch =
+    /^(\d{1,2})\s+(?:de\s+)?(JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)(?:\s+(?:de\s+)?(\d{2,4}))?$/i.exec(
+      trimmed
+    );
+  if (ptMonthMatch) {
+    const d = ptMonthMatch[1].padStart(2, '0');
+    const m = PT_MONTH_MAP[ptMonthMatch[2].toUpperCase()];
+    const rawYear = ptMonthMatch[3];
+    const y = rawYear
+      ? rawYear.length === 2
+        ? `20${rawYear}`
+        : rawYear
+      : String(fallbackYear);
+    if (m && Number(d) >= 1 && Number(d) <= 31) {
+      return `${y}-${m}-${d}`;
+    }
+  }
+
   return null;
 }
 
-interface RawExtractedTx {
+export interface RawExtractedTx {
   date: string;
   description: string;
   amount: number;
   fitId?: string;
 }
 
-interface RawSplitExtractions {
+export interface RawSplitExtractions {
   debits: RawExtractedTx[];
   credits: RawExtractedTx[];
 }
@@ -312,83 +354,320 @@ function parseCsvContent(content: string, fallbackYear: number): RawSplitExtract
   return { debits, credits };
 }
 
-async function parsePdfBuffer(
-  buffer: ArrayBuffer,
-  fallbackYear: number
-): Promise<RawSplitExtractions> {
-  const pdfjs = await import('pdfjs-dist');
-  pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-    'pdfjs-dist/build/pdf.worker.min.mjs',
-    import.meta.url
-  ).toString();
+/** Mascara CPF, CNPJ, e-mail e sequências numéricas de conta para amostra diagnóstica segura */
+export function maskSensitiveSampleLine(line: string): string {
+  return line
+    .replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, '***.***.***-**')
+    .replace(/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, '**.***.***/****-**')
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '***@***')
+    .replace(/\b\d{11}\b/g, '***********')
+    .replace(/\b\d{4,}-\d\b/g, '****-*')
+    .replace(/\b\d{5,}\b/g, '*****');
+}
 
-  const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buffer) });
-  const pdf = await loadingTask.promise;
+function normalizePdfLine(line: string): string {
+  return line
+    .replace(/\u00A0/g, ' ')
+    .replace(/[\u2212\u2013\u2014]/g, '-')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
-  const allLines: string[] = [];
-  let detectedYear = fallbackYear;
+const DATE_RANGE_HEADER_REGEX =
+  /^\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?\s*(?:a|ate|até|-)\s*\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?\b/i;
 
-  for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-    const page = await pdf.getPage(pageNum);
-    const textContent = await page.getTextContent();
+const LEADING_DATE_REGEX =
+  /^(\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?|\d{1,2}\s+(?:de\s+)?(?:JAN|FEV|MAR|ABR|MAI|JUN|JUL|AGO|SET|OUT|NOV|DEZ)(?:\s+(?:de\s+)?\d{2,4})?)(?=\s|$|[-•|])/i;
 
-    const rowsByY: Array<{ y: number; items: Array<{ x: number; str: string }> }> = [];
+const LEADING_TIME_REGEX = /^(?:(?:as|às)\s+|\s*[-•|]\s*)?(\d{2}:\d{2}(?::\d{2})?h?)\b/i;
 
-    for (const rawItem of textContent.items) {
-      if (!('str' in rawItem)) continue;
-      const str = rawItem.str.trim();
-      if (!str) continue;
-      const x = Number(rawItem.transform[4] || 0);
-      const y = Number(rawItem.transform[5] || 0);
+const NOISE_HEADER_LINE_REGEX =
+  /^(?:data\s+hora|data\s+historico|data\s+histórico|data\s+descri|pagina\s+\d|página\s+\d|extrato\s+(?:de|da|do)\s+|movimenta[çc][õo]es\s+do\s+per[ií]odo|emitido\s+em)/i;
 
-      let row = rowsByY.find((r) => Math.abs(r.y - y) <= 3.5);
-      if (!row) {
-        row = { y, items: [] };
-        rowsByY.push(row);
-      }
-      row.items.push({ x, str });
+// Captura qualquer valor monetário brasileiro (ex.: - R$ 1.250,50, R$ -45,90, (45,90), 21,90-, 45,90 D, + R$ 150,00, 1.800,00 C)
+// Exige ausência de espaço após +/- quando NÃO houver "R$" para não confundir hífen separador ("Pix - 45,90") com sinal negativo.
+const MONEY_TOKEN_REGEX =
+  /(?:\(\s*(?:R\$\s*)?((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})\s*\)|([+-])\s*R\$\s*([+-])?\s*((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})(?:([+-])|\s+([DCdc])\b)?|R\$\s*([+-]\s*)?((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})(?:([+-])|\s+([DCdc])\b)?|([+-])?((?:\d{1,3}(?:\.\d{3})+|\d+),\d{2})(?:([+-])|\s+([DCdc])\b)?)(?!\s*%|\d)/g;
+
+interface ParsedMoneyToken {
+  raw: string;
+  start: number;
+  end: number;
+  absAmount: number;
+  explicitSign: -1 | 0 | 1;
+}
+
+function extractMoneyTokens(text: string): ParsedMoneyToken[] {
+  const tokens: ParsedMoneyToken[] = [];
+  const regex = new RegExp(MONEY_TOKEN_REGEX.source, 'g');
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(text)) !== null) {
+    const raw = match[0];
+    const start = match.index;
+    const end = start + raw.length;
+
+    // Garante que não capturou apenas parte final de número/código colado antes (ex.: "COD123,45")
+    if (start > 0 && /[A-Za-z0-9]/.test(text[start - 1])) {
+      continue;
     }
 
-    rowsByY.sort((a, b) => b.y - a.y);
-    for (const row of rowsByY) {
-      row.items.sort((a, b) => a.x - b.x);
-      const lineText = row.items.map((it) => it.str).join(' ');
-      allLines.push(lineText);
+    let numberStr = '';
+    let explicitSign: -1 | 0 | 1 = 0;
 
-      const yearMatch = /\b(202\d)\b/.exec(lineText);
-      if (yearMatch && detectedYear === fallbackYear) {
-        detectedYear = Number(yearMatch[1]);
+    if (match[1]) {
+      // Forma (45,90) ou (R$ 45,90)
+      numberStr = match[1];
+      explicitSign = -1;
+    } else if (match[4]) {
+      // Forma [+-]\s*R$ ...
+      numberStr = match[4];
+      const signChars = [match[2], match[3], match[5], match[6]].filter(Boolean).join('');
+      if (/[+-]|^[DCdc]$/.test(signChars)) {
+        explicitSign = /[-Dd]/.test(signChars) ? -1 : 1;
+      }
+    } else if (match[8]) {
+      // Forma R$ [+-]? ...
+      numberStr = match[8];
+      const signChars = [match[7], match[9], match[10]].filter(Boolean).join('');
+      if (signChars) {
+        explicitSign = /[-Dd]/.test(signChars) ? -1 : 1;
+      }
+    } else if (match[12]) {
+      // Forma decimal puro [+-]? 45,90 [-/+/D/C]?
+      numberStr = match[12];
+      const signChars = [match[11], match[13], match[14]].filter(Boolean).join('');
+      if (signChars) {
+        explicitSign = /[-Dd]/.test(signChars) ? -1 : 1;
+      }
+    }
+
+    const parsedAbs = parseFlexibleNumber(numberStr);
+    if (parsedAbs === null || parsedAbs <= 0) continue;
+
+    tokens.push({
+      raw,
+      start,
+      end,
+      absAmount: Number(Math.abs(parsedAbs).toFixed(2)),
+      explicitSign,
+    });
+  }
+
+  return tokens;
+}
+
+function hasMonetaryValue(text: string): boolean {
+  return extractMoneyTokens(text).length > 0;
+}
+
+function extractLeadingDate(
+  line: string,
+  fallbackYear: number
+): { dateIso: string; rest: string } | null {
+  if (DATE_RANGE_HEADER_REGEX.test(line)) return null;
+  const match = LEADING_DATE_REGEX.exec(line);
+  if (!match) return null;
+
+  const dateIso = parseDateToISO(match[1], fallbackYear);
+  if (!dateIso) return null;
+
+  const rest = line.slice(match[0].length).trim();
+  return { dateIso, rest };
+}
+
+function stripLeadingTime(text: string): string {
+  return text.replace(LEADING_TIME_REGEX, '').replace(/^[\s\-•|:]+/, '').trim();
+}
+
+const PURE_BALANCE_LINE_REGEX =
+  /^(?:SALDO|SALDO\s+(?:ANTERIOR|DO\s+DIA|FINAL|INICIAL|ATUAL|TOTAL|DISPONIVEL|EM\s+CONTA|BLOQUEADO))(?:\s+.*)?$/i;
+
+const PDF_CREDIT_CONTEXT_REGEX =
+  /\b(?:PIX\s+RECEBIDO|TRANSF(?:ERENCIA)?\s+RECEBIDA|TED\s+RECEBIDA|DOC\s+RECEBIDO|VALOR\s+RECEBIDO|RECEBIMENTO|CREDITO\s+SALARIO|REMUNERACAO|SALARIO|PROVENTOS|DEPOSITO|CASHBACK|REEMBOLSO|ESTORNO|DEVOLUCAO)\b/;
+
+const PDF_DEBIT_CONTEXT_REGEX =
+  /\b(?:PIX\s+ENVIADO|ENVIO\s+PIX|TRANSF(?:ERENCIA)?\s+ENVIADA|PAGAMENTO|PAGTO|PAG\s+TITULO|INT\s+PAG|COMPRA|RSHOP|DEBITO|DEB\s+AUT|SAQUE|BOLETO|TARIFA|IOF|ANUIDADE|FATURA|RECARGA|ASSINATURA|QR\s+CODE)\b/;
+
+interface PdfCandidateTx {
+  dateIso: string;
+  description: string;
+  absAmount: number;
+  explicitSign: -1 | 0 | 1;
+}
+
+/**
+ * Parser multibanco de linhas extraídas de PDF (Itaú, PicPay, Nubank, Inter, etc.).
+ * Exportado para testes unitários mantendo `importHash` de Itaú 100% compatível.
+ */
+export function parsePdfTextLines(
+  rawLines: string[],
+  fallbackYear: number
+): RawSplitExtractions {
+  const lines = rawLines.map(normalizePdfLine).filter((l) => l.length > 0);
+  if (lines.length === 0) return { debits: [], credits: [] };
+
+  // Detecta o ano predominante do documento (preferindo datas completas DD/MM/202X)
+  let detectedYear = fallbackYear;
+  for (const line of lines) {
+    const fullDateYear = /\b\d{1,2}[/.-]\d{1,2}[/.-](202\d)\b/.exec(line);
+    if (fullDateYear) {
+      detectedYear = Number(fullDateYear[1]);
+      break;
+    }
+  }
+  if (detectedYear === fallbackYear) {
+    for (const line of lines) {
+      const anyYear = /\b(202\d)\b/.exec(line);
+      if (anyYear) {
+        detectedYear = Number(anyYear[1]);
+        break;
       }
     }
   }
 
+  // Etapa 1: Costura linhas quebradas (ex.: PicPay/Nubank que separam data+hora, descrição e valor em 2-3 linhas)
+  const stitchedRecords: Array<{ dateIso: string; remainder: string }> = [];
+  let lastSeenDateIso: string | null = null;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (DATE_RANGE_HEADER_REGEX.test(line) || NOISE_HEADER_LINE_REGEX.test(line)) {
+      continue;
+    }
+
+    const leading = extractLeadingDate(line, detectedYear);
+    if (leading) {
+      let combinedRest = leading.rest;
+      let lastConsumedIdx = i;
+
+      if (!hasMonetaryValue(combinedRest)) {
+        for (let j = i + 1; j < lines.length && j <= i + 3; j++) {
+          const nextLine = lines[j];
+          if (DATE_RANGE_HEADER_REGEX.test(nextLine)) break;
+          if (extractLeadingDate(nextLine, detectedYear)) break;
+          if (NOISE_HEADER_LINE_REGEX.test(nextLine)) {
+            lastConsumedIdx = j;
+            continue;
+          }
+          combinedRest = `${combinedRest} ${nextLine}`.trim();
+          lastConsumedIdx = j;
+          if (hasMonetaryValue(combinedRest)) {
+            break;
+          }
+        }
+      }
+      i = lastConsumedIdx;
+
+      if (hasMonetaryValue(combinedRest)) {
+        lastSeenDateIso = leading.dateIso;
+        stitchedRecords.push({ dateIso: leading.dateIso, remainder: combinedRest });
+      } else if (combinedRest.replace(/\d{2}:\d{2}(?::\d{2})?/g, '').trim().length <= 4) {
+        // Cabeçalho de seção por data (ex.: "14/12/2026" sozinho acima das transações daquele dia)
+        lastSeenDateIso = leading.dateIso;
+      }
+      continue;
+    }
+
+    // Linha começa apenas com horário (HH:MM[:SS]) sob um cabeçalho de data anterior
+    if (lastSeenDateIso && LEADING_TIME_REGEX.test(line)) {
+      let combinedRest = line;
+      let lastConsumedIdx = i;
+      if (!hasMonetaryValue(combinedRest)) {
+        for (let j = i + 1; j < lines.length && j <= i + 2; j++) {
+          const nextLine = lines[j];
+          if (
+            DATE_RANGE_HEADER_REGEX.test(nextLine) ||
+            extractLeadingDate(nextLine, detectedYear) ||
+            LEADING_TIME_REGEX.test(nextLine)
+          ) {
+            break;
+          }
+          combinedRest = `${combinedRest} ${nextLine}`.trim();
+          lastConsumedIdx = j;
+          if (hasMonetaryValue(combinedRest)) break;
+        }
+      }
+      i = lastConsumedIdx;
+
+      if (hasMonetaryValue(combinedRest)) {
+        stitchedRecords.push({ dateIso: lastSeenDateIso, remainder: combinedRest });
+      }
+    }
+  }
+
+  // Etapa 2: Extrai tokens monetários, aplica regra anti-saldo e limpa descrição
+  const candidates: PdfCandidateTx[] = [];
+  let docExplicitDebits = 0;
+  let docExplicitCredits = 0;
+
+  for (const rec of stitchedRecords) {
+    const withoutTime = stripLeadingTime(rec.remainder);
+    const tokens = extractMoneyTokens(withoutTime);
+    if (tokens.length === 0) continue;
+
+    // Regra anti-saldo: em linhas com 2+ valores (ex.: Valor + Saldo do dia), usa o PRIMEIRO
+    const primaryToken = tokens[0];
+
+    // Remove TODOS os tokens monetários para limpar descrição (inclusive o saldo final)
+    let descRaw = '';
+    let cursor = 0;
+    for (const tok of tokens) {
+      descRaw += withoutTime.slice(cursor, tok.start);
+      cursor = tok.end;
+    }
+    descRaw += withoutTime.slice(cursor);
+
+    const cleanedDesc = prettifyBankDescription(
+      descRaw.replace(/^[\s\-•|:]+|[\s\-•|:]+$/g, '')
+    );
+
+    if (cleanedDesc.length < 2) continue;
+
+    const normForBalanceCheck = normalizeDescription(cleanedDesc);
+    if (PURE_BALANCE_LINE_REGEX.test(normForBalanceCheck)) continue;
+
+    if (primaryToken.explicitSign === -1) docExplicitDebits++;
+    if (primaryToken.explicitSign === 1) docExplicitCredits++;
+
+    candidates.push({
+      dateIso: rec.dateIso,
+      description: cleanedDesc,
+      absAmount: primaryToken.absAmount,
+      explicitSign: primaryToken.explicitSign,
+    });
+  }
+
+  // Etapa 3: Resolve sinal final por contexto quando o banco omite +/- no valor
   const debits: RawExtractedTx[] = [];
   const credits: RawExtractedTx[] = [];
-  const txLineRegex =
-    /^(\d{2}\/\d{2}(?:\/\d{2,4})?)\s+(.+?)\s+([+-]?\s*(?:\d{1,3}(?:\.\d{3})*|\d+),\d{2}(?:-|\+|\s+[DCdc])?)(?:\s+.*)?$/;
 
-  for (const line of allLines) {
-    const cleanedLine = line.replace(/\s+/g, ' ').trim();
-    const match = txLineRegex.exec(cleanedLine);
-    if (!match) continue;
+  for (const cand of candidates) {
+    let finalSign: -1 | 1;
 
-    const [, rawDate, rawDesc, rawVal] = match;
-    const dateIso = parseDateToISO(rawDate, detectedYear);
-    if (!dateIso) continue;
-
-    const signedVal = parseFlexibleNumber(rawVal);
-    if (signedVal === null || signedVal === 0) continue;
-
-    const desc = prettifyBankDescription(rawDesc);
-    if (desc.length < 2) continue;
+    if (cand.explicitSign !== 0) {
+      finalSign = cand.explicitSign;
+    } else {
+      const normDesc = normalizeDescription(cand.description);
+      if (PDF_CREDIT_CONTEXT_REGEX.test(normDesc)) {
+        finalSign = 1;
+      } else if (PDF_DEBIT_CONTEXT_REGEX.test(normDesc)) {
+        finalSign = -1;
+      } else if (docExplicitDebits > 0 && docExplicitCredits === 0) {
+        // Convenção Itaú/Bradesco: saídas vêm com '-' e entradas vêm sem sinal
+        finalSign = 1;
+      } else {
+        finalSign = -1;
+      }
+    }
 
     const tx: RawExtractedTx = {
-      date: dateIso,
-      description: desc,
-      amount: Number(Math.abs(signedVal).toFixed(2)),
+      date: cand.dateIso,
+      description: cand.description,
+      amount: cand.absAmount,
     };
 
-    if (signedVal < 0) {
+    if (finalSign < 0) {
       debits.push(tx);
     } else {
       credits.push(tx);
@@ -396,6 +675,99 @@ async function parsePdfBuffer(
   }
 
   return { debits, credits };
+}
+
+async function parsePdfBuffer(
+  buffer: ArrayBuffer,
+  fallbackYear: number
+): Promise<{ extracted: RawSplitExtractions; rawSampleLines: string[] }> {
+  let pdfjs: typeof import('pdfjs-dist');
+  try {
+    pdfjs = await import('pdfjs-dist');
+    pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+  } catch {
+    throw new Error(
+      'Não foi possível iniciar o leitor de PDF neste navegador. Tente atualizar a página ou exportar em OFX/CSV.'
+    );
+  }
+
+  let pdf: import('pdfjs-dist').PDFDocumentProxy;
+  try {
+    const loadingTask = pdfjs.getDocument({ data: new Uint8Array(buffer) });
+    pdf = await loadingTask.promise;
+  } catch (err) {
+    const errName =
+      err && typeof err === 'object' && 'name' in err
+        ? String((err as { name: unknown }).name)
+        : '';
+    const errMsg = err instanceof Error ? err.message : String(err ?? '');
+
+    if (errName === 'PasswordException' || /password/i.test(errMsg)) {
+      throw new Error(
+        'Este PDF está protegido por senha. No aplicativo do banco, salve ou exporte o extrato sem senha (ou em OFX/CSV) e tente novamente.'
+      );
+    }
+    if (errName === 'InvalidPDFException' || /invalid pdf/i.test(errMsg)) {
+      throw new Error(
+        'Este arquivo PDF parece estar corrompido ou inválido. Tente baixar o extrato novamente no aplicativo do banco.'
+      );
+    }
+    throw new Error(
+      'Não foi possível abrir este arquivo PDF. Tente exportar em OFX/CSV ou gerar o PDF novamente no banco.'
+    );
+  }
+
+  const allLines: string[] = [];
+  let totalExtractedChars = 0;
+
+  try {
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+      const page = await pdf.getPage(pageNum);
+      const textContent = await page.getTextContent();
+
+      const rowsByY: Array<{ y: number; items: Array<{ x: number; str: string }> }> = [];
+
+      for (const rawItem of textContent.items) {
+        if (!('str' in rawItem)) continue;
+        const str = rawItem.str.trim();
+        if (!str) continue;
+        totalExtractedChars += str.length;
+        const x = Number(rawItem.transform[4] || 0);
+        const y = Number(rawItem.transform[5] || 0);
+
+        let row = rowsByY.find((r) => Math.abs(r.y - y) <= 4.5);
+        if (!row) {
+          row = { y, items: [] };
+          rowsByY.push(row);
+        }
+        row.items.push({ x, str });
+      }
+
+      rowsByY.sort((a, b) => b.y - a.y);
+      for (const row of rowsByY) {
+        row.items.sort((a, b) => a.x - b.x);
+        const lineText = normalizePdfLine(row.items.map((it) => it.str).join(' '));
+        if (lineText) {
+          allLines.push(lineText);
+        }
+      }
+    }
+  } catch {
+    throw new Error(
+      'Ocorreu uma falha ao ler as páginas deste PDF. Tente exportar em OFX/CSV ou baixar outro PDF no banco.'
+    );
+  }
+
+  if (pdf.numPages > 0 && totalExtractedChars < 20) {
+    throw new Error(
+      'Este PDF parece ser uma imagem escaneada (sem texto selecionável). Baixe o extrato original direto no aplicativo do banco em PDF, OFX ou CSV.'
+    );
+  }
+
+  const extracted = parsePdfTextLines(allLines, fallbackYear);
+  const rawSampleLines = allLines.slice(0, 15).map(maskSensitiveSampleLine);
+
+  return { extracted, rawSampleLines };
 }
 
 export async function parseBankStatementFile(
@@ -407,23 +779,42 @@ export async function parseBankStatementFile(
   existingIncomes: ExtraIncome[] = [],
   recurringExpenses: RecurringExpense[] = []
 ): Promise<StatementParseResult> {
+  if (file.size > MAX_STATEMENT_FILE_BYTES) {
+    throw new Error(
+      'Este arquivo ultrapassa 10 MB. Exporte apenas o extrato do mês desejado.'
+    );
+  }
+
   const lowerName = file.name.toLowerCase();
   const buffer = await file.arrayBuffer();
 
+  // Fallback por assinatura mágica de bytes caso celular compartilhe arquivo sem extensão
+  const headText = new TextDecoder('latin1').decode(buffer.slice(0, 256));
+  const looksLikePdf = headText.startsWith('%PDF-');
+  const looksLikeOfx = /OFXHEADER|<OFX/i.test(headText);
+
   let format: 'OFX' | 'CSV' | 'PDF';
   let extracted: RawSplitExtractions = { debits: [], credits: [] };
+  let rawSampleLines: string[] | undefined;
 
-  if (lowerName.endsWith('.ofx') || lowerName.endsWith('.qfx')) {
+  if (lowerName.endsWith('.ofx') || lowerName.endsWith('.qfx') || looksLikeOfx) {
     format = 'OFX';
     const text = decodeSmartBuffer(buffer);
     extracted = parseOfxContent(text);
-  } else if (lowerName.endsWith('.csv') || lowerName.endsWith('.txt')) {
+  } else if (lowerName.endsWith('.pdf') || file.type === 'application/pdf' || looksLikePdf) {
+    format = 'PDF';
+    const pdfResult = await parsePdfBuffer(buffer, referenceYear);
+    extracted = pdfResult.extracted;
+    rawSampleLines = pdfResult.rawSampleLines;
+  } else if (
+    lowerName.endsWith('.csv') ||
+    lowerName.endsWith('.txt') ||
+    file.type === 'text/csv' ||
+    file.type === 'text/plain'
+  ) {
     format = 'CSV';
     const text = decodeSmartBuffer(buffer);
     extracted = parseCsvContent(text, referenceYear);
-  } else if (lowerName.endsWith('.pdf') || file.type === 'application/pdf') {
-    format = 'PDF';
-    extracted = await parsePdfBuffer(buffer, referenceYear);
   } else {
     throw new Error('Formato não suportado. Envie um arquivo .OFX, .CSV ou .PDF.');
   }
@@ -566,5 +957,6 @@ export async function parseBankStatementFile(
     items,
     incomeItems,
     ignoredDuplicates,
+    rawSampleLines,
   };
 }

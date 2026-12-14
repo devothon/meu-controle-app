@@ -5,6 +5,7 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronUp,
+  Copy,
   EyeOff,
   FileSpreadsheet,
   Info,
@@ -88,6 +89,9 @@ export function ImportStatementModal({
   const [showIncomesSection, setShowIncomesSection] = useState(false);
   const [showIgnoredAccordion, setShowIgnoredAccordion] = useState(false);
   const [hasParsedFile, setHasParsedFile] = useState(false);
+  const [rawSampleLines, setRawSampleLines] = useState<string[]>([]);
+  const [showSampleLines, setShowSampleLines] = useState(false);
+  const [copiedSample, setCopiedSample] = useState(false);
 
   const activeItems = useMemo(() => {
     return items
@@ -148,6 +152,9 @@ export function ImportStatementModal({
     setShowIncomesSection(false);
     setShowIgnoredAccordion(false);
     setHasParsedFile(false);
+    setRawSampleLines([]);
+    setShowSampleLines(false);
+    setCopiedSample(false);
   };
 
   const handleClose = () => {
@@ -177,6 +184,9 @@ export function ImportStatementModal({
       setIncomeItems(result.incomeItems);
       setShowIncomesSection(result.items.filter((i) => !i.autoIgnored).length === 0 && result.incomeItems.length > 0);
       setIgnoredDuplicates(result.ignoredDuplicates);
+      setRawSampleLines(result.rawSampleLines ?? []);
+      setShowSampleLines(false);
+      setCopiedSample(false);
       setHasParsedFile(true);
     } catch (err) {
       setError(
@@ -332,6 +342,18 @@ export function ImportStatementModal({
     handleClose();
   };
 
+  const handleCopySample = async () => {
+    if (rawSampleLines.length === 0) return;
+    const text = rawSampleLines.slice(0, 15).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedSample(true);
+      window.setTimeout(() => setCopiedSample(false), 2500);
+    } catch {
+      setShowSampleLines(true);
+    }
+  };
+
   const learnedCount = Object.keys(learnedRules).length;
 
   return (
@@ -372,7 +394,7 @@ export function ImportStatementModal({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".ofx,.qfx,.csv,.pdf,application/pdf,text/csv"
+            accept=".ofx,.qfx,.csv,.txt,.pdf,application/pdf,text/csv,text/plain"
             onChange={handleSelectFile}
             className="hidden"
           />
@@ -382,10 +404,10 @@ export function ImportStatementModal({
               <div className="flex items-start gap-2.5 rounded-2xl bg-accent-soft/70 border border-line p-3.5 text-xs sm:text-sm text-ink">
                 <Info className="w-4 h-4 text-accent-soft-ink shrink-0 mt-0.5" />
                 <p>
-                  <strong>Dica rápida:</strong> Exporte em <strong>OFX</strong> ou{' '}
-                  <strong>CSV</strong> no Itaú para máxima precisão (arquivos{' '}
-                  <strong>PDF</strong> também funcionam). Contas <em>A pagar</em> do mês são
-                  reconhecidas e quitadas sem duplicar!
+                  <strong>Dica rápida:</strong> Aceita extratos de bancos como{' '}
+                  <strong>Itaú, PicPay, Nubank e Inter</strong> em <strong>OFX</strong>,{' '}
+                  <strong>CSV</strong> ou <strong>PDF</strong> (até 10 MB). Contas{' '}
+                  <em>A pagar</em> do mês são reconhecidas e quitadas sem duplicar!
                 </p>
               </div>
 
@@ -574,15 +596,71 @@ export function ImportStatementModal({
               {activeItems.length === 0 &&
               ignoredItems.length === 0 &&
               incomeItems.length === 0 ? (
-                <div className="text-center py-8 space-y-2">
-                  <p className="text-sm font-bold text-ink">
-                    Nenhum lançamento novo encontrado neste arquivo.
-                  </p>
-                  <p className="text-xs text-ink-muted">
-                    {ignoredDuplicates > 0
-                      ? 'Todos os itens deste extrato já tinham sido importados antes!'
-                      : 'Verifique se o arquivo possui movimentações ou tente o formato OFX/CSV.'}
-                  </p>
+                <div className="py-6 space-y-4">
+                  <div className="text-center space-y-2">
+                    <p className="text-sm sm:text-base font-extrabold text-ink">
+                      {detectedFormat === 'PDF' && ignoredDuplicates === 0
+                        ? 'Conseguimos abrir o PDF, mas o formato desse banco ainda não foi reconhecido automaticamente.'
+                        : 'Nenhum lançamento novo encontrado neste arquivo.'}
+                    </p>
+                    <p className="text-xs sm:text-sm text-ink-muted max-w-md mx-auto">
+                      {ignoredDuplicates > 0
+                        ? 'Todos os itens deste extrato já tinham sido importados antes!'
+                        : detectedFormat === 'PDF'
+                          ? 'Se o aplicativo do banco oferecer exportação em OFX ou CSV, tente por lá — ou use a amostra abaixo (com CPF e conta ocultados) para ajustarmos em segundos.'
+                          : 'Verifique se o arquivo possui movimentações ou tente o formato OFX/CSV.'}
+                    </p>
+                  </div>
+
+                  {detectedFormat === 'PDF' &&
+                    ignoredDuplicates === 0 &&
+                    rawSampleLines.length > 0 && (
+                      <div className="rounded-2xl border border-line bg-elevated p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={handleCopySample}
+                            className="inline-flex items-center gap-1.5 bg-accent hover:bg-accent-hover text-accent-fg text-xs font-bold px-3.5 py-2 rounded-xl transition"
+                          >
+                            {copiedSample ? (
+                              <>
+                                <Check className="w-3.5 h-3.5" />
+                                Amostra copiada!
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3.5 h-3.5" />
+                                Copiar amostra do formato (sem dados sensíveis)
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setShowSampleLines((v) => !v)}
+                            className="inline-flex items-center gap-1 text-xs font-bold text-accent-soft-ink hover:underline"
+                          >
+                            {showSampleLines ? (
+                              <>
+                                <ChevronUp className="w-4 h-4" />
+                                Ocultar linhas extraídas
+                              </>
+                            ) : (
+                              <>
+                                <ChevronDown className="w-4 h-4" />
+                                Ver primeiras linhas extraídas ({rawSampleLines.length})
+                              </>
+                            )}
+                          </button>
+                        </div>
+
+                        {showSampleLines && (
+                          <pre className="max-h-52 overflow-auto rounded-xl bg-card border border-line p-3 text-[11px] leading-relaxed font-mono text-ink-secondary whitespace-pre-wrap break-words">
+                            {rawSampleLines.slice(0, 15).join('\n')}
+                          </pre>
+                        )}
+                      </div>
+                    )}
                 </div>
               ) : (
                 <>
