@@ -31,14 +31,14 @@ export function MaxHeaderBadge({
           playTap();
           onClick();
         }}
-        className="relative rounded-full focus:outline-none shrink-0"
+        className="relative inline-flex items-center justify-center rounded-full focus:outline-none shrink-0"
         title="Abrir Central do Max"
         aria-label="Abrir Central do Max"
       >
         <MaxAvatar mood={mood} size="sm" />
         {activeDotClass && (
           <span
-            className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ${activeDotClass} ring-2 ring-card`}
+            className={`absolute top-0 right-0 w-2.5 h-2.5 rounded-full ${activeDotClass} ring-2 ring-card pointer-events-none`}
             aria-label={
               pendingCount > 0 ? `${pendingCount} contas a pagar` : MAX_MOOD_META[mood].badgeLabel
             }

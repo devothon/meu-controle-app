@@ -46,7 +46,7 @@ export function MaxCompanionCard({
               playTap();
               onOpenGuide();
             }}
-            className="text-xs font-bold text-ink-muted hover:text-ink transition"
+            className="text-xs font-bold text-ink-muted hover:text-ink px-2 py-2 -mr-2 -my-1.5 min-h-[36px] inline-flex items-center rounded-xl transition"
           >
             Central do Max
           </button>

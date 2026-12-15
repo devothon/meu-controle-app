@@ -401,14 +401,27 @@ export function useFinanceStore() {
     return 'synced';
   }, [user, isOnline, hasSyncOfflinePending, isSyncing]);
 
-  // Sincroniza atributo data-theme e meta tags mobile
+  // Sincroniza atributo data-theme, fundo raiz e meta tags mobile
   useEffect(() => {
+    const themeMeta = THEME_MAP[data.theme];
     document.documentElement.setAttribute('data-theme', data.theme);
+    document.documentElement.style.backgroundColor = themeMeta.rootBgColor;
+    if (document.body) {
+      document.body.style.backgroundColor = themeMeta.rootBgColor;
+    }
     persistThemeSync(data.theme);
 
-    const metaTheme = document.getElementById('meta-theme-color');
-    if (metaTheme) {
-      metaTheme.setAttribute('content', THEME_MAP[data.theme].metaThemeColor);
+    const themeColorMetas = document.querySelectorAll('meta[name="theme-color"]');
+    if (themeColorMetas.length > 0) {
+      themeColorMetas.forEach((metaEl) => {
+        metaEl.setAttribute('content', themeMeta.metaThemeColor);
+      });
+    } else if (document.head) {
+      const metaEl = document.createElement('meta');
+      metaEl.id = 'meta-theme-color';
+      metaEl.name = 'theme-color';
+      metaEl.content = themeMeta.metaThemeColor;
+      document.head.appendChild(metaEl);
     }
 
     const metaAppleStatus = document.getElementById('meta-apple-status-bar');

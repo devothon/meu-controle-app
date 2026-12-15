@@ -27,9 +27,26 @@
     <title>Meus Gastos — Controle Pessoal</title>
     <script>
       try {
-        const savedTheme = localStorage.getItem('meu-controle-theme');
-        if (savedTheme && ['azul', 'roxo', 'rosa', 'pb'].includes(savedTheme)) {
-          document.documentElement.setAttribute('data-theme', savedTheme);
+        var savedTheme = localStorage.getItem('meu-controle-theme');
+        var themeKey =
+          savedTheme && ['azul', 'roxo', 'rosa', 'pb'].includes(savedTheme) ? savedTheme : 'azul';
+        var themeMetaMap = {
+          azul: '#2563EB',
+          roxo: '#7C3AED',
+          rosa: '#F261AC',
+          pb: '#171717',
+        };
+        var rootBgMap = {
+          azul: '#F8FAFC',
+          roxo: '#FAF7FF',
+          rosa: '#FFF8FC',
+          pb: '#171717',
+        };
+        document.documentElement.setAttribute('data-theme', themeKey);
+        document.documentElement.style.backgroundColor = rootBgMap[themeKey];
+        var metaThemeEl = document.getElementById('meta-theme-color');
+        if (metaThemeEl) {
+          metaThemeEl.setAttribute('content', themeMetaMap[themeKey]);
         }
       } catch (e) {}
     </script>

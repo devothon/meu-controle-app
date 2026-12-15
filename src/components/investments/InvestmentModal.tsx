@@ -282,7 +282,7 @@ export function InvestmentModal({
               type="text"
               value={institutionOrGoal}
               onChange={(e) => setInstitutionOrGoal(e.target.value)}
-              placeholder='Ex: "CDB Itaú - Reserva", "Caixinha Nubank"'
+              placeholder="Ex: CDB Itaú, Caixinha Nubank..."
               maxLength={60}
               className="w-full rounded-xl bg-subtle border border-line px-3.5 py-2.5 text-base font-medium text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent focus:bg-card transition"
             />

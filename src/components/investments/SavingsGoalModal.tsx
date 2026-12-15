@@ -276,7 +276,7 @@ export function SavingsGoalModal({
                       setName(tpl.name);
                       setIcon(tpl.icon);
                     }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                    className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] rounded-full text-xs font-bold border transition ${
                       selected
                         ? 'border-accent bg-accent-soft text-accent-soft-ink'
                         : 'border-line bg-subtle text-ink-secondary hover:text-ink'
@@ -340,7 +340,7 @@ export function SavingsGoalModal({
               setName(e.target.value);
               setFormError('');
             }}
-            placeholder="Ex: Reserva de emergência, Viagem..."
+            placeholder="Ex: Reserva, Viagem, Carro..."
             className="w-full px-3.5 py-2.5 rounded-xl bg-subtle border border-line text-base text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent focus:bg-card"
           />
         </div>

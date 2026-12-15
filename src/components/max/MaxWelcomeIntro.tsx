@@ -121,7 +121,7 @@ export function MaxWelcomeIntro({ isOpen, theme, onClose }: MaxWelcomeIntroProps
                 type="button"
                 onClick={handleSkip}
                 disabled={isFinishing}
-                className="text-xs font-bold text-ink-muted hover:text-ink px-2.5 py-1 rounded-xl hover:bg-subtle transition disabled:opacity-40"
+                className="text-xs font-bold text-ink-muted hover:text-ink px-3 py-2 min-h-[36px] rounded-xl hover:bg-subtle transition disabled:opacity-40"
               >
                 Pular
               </button>

@@ -194,7 +194,7 @@ export function MaxMonthlyRecapModal({
                     aria-selected={active}
                     aria-label={`Cartão ${idx + 1} de ${TOTAL_SLIDES}`}
                     onClick={() => goToSlide(idx)}
-                    className="py-1.5 group focus:outline-none"
+                    className="py-3.5 min-h-[36px] group focus:outline-none"
                   >
                     <span
                       className={`block h-1.5 rounded-full transition-all ${
@@ -228,7 +228,7 @@ export function MaxMonthlyRecapModal({
           </div>
 
           {/* Conteúdo deslizável dos 3 Cartões */}
-          <div className="flex-1 overflow-y-auto px-5 py-4">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden px-5 py-4">
             <AnimatePresence mode="wait" custom={direction}>
               <motion.div
                 key={slide}
@@ -455,7 +455,7 @@ export function MaxMonthlyRecapModal({
                             onClick={() => playMaxPodium()}
                             aria-label="Reproduzir som de pódio do Max"
                             title="Testar som de pódio"
-                            className="inline-flex items-center gap-1 text-xs font-extrabold px-2.5 py-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20 transition"
+                            className="inline-flex items-center gap-1 text-xs font-extrabold px-3 py-1.5 min-h-[36px] rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20 transition"
                           >
                             <span aria-hidden="true">🔊</span>
                             <span>Ouvir</span>

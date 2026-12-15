@@ -50,7 +50,7 @@ export function ActionToast({ toast, onDismiss }: ActionToastProps) {
               <button
                 type="button"
                 onClick={onDismiss}
-                className="p-1 opacity-70 hover:opacity-100 transition"
+                className="w-9 h-9 -mr-1.5 flex items-center justify-center rounded-xl opacity-75 hover:opacity-100 transition shrink-0"
                 aria-label="Fechar aviso"
               >
                 <X className="w-4 h-4" />

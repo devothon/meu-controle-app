@@ -15,6 +15,7 @@ export interface ThemeMeta {
   description: string;
   dotColor: string;
   metaThemeColor: string;
+  rootBgColor: string;
   categoryColors: Record<CategoryKey, string>;
   investmentPalette: string[];
   barGastoColor: string;
@@ -28,6 +29,7 @@ export const THEMES: ThemeMeta[] = [
     description: 'Clássico, calmo e confiável',
     dotColor: '#2563EB',
     metaThemeColor: '#2563EB',
+    rootBgColor: '#F8FAFC',
     categoryColors: {
       fixas: '#2563EB',
       rotina: '#0EA5E9',
@@ -43,6 +45,7 @@ export const THEMES: ThemeMeta[] = [
     description: 'Moderno e cheio de personalidade',
     dotColor: '#7C3AED',
     metaThemeColor: '#7C3AED',
+    rootBgColor: '#FAF7FF',
     categoryColors: {
       fixas: '#7C3AED',
       rotina: '#A855F7',
@@ -58,6 +61,7 @@ export const THEMES: ThemeMeta[] = [
     description: 'Delicado, leve e vibrante',
     dotColor: '#F261AC',
     metaThemeColor: '#F261AC',
+    rootBgColor: '#FFF8FC',
     categoryColors: {
       fixas: '#F261AC',
       rotina: '#F78CC4',
@@ -72,7 +76,8 @@ export const THEMES: ThemeMeta[] = [
     label: 'Preto e Branco',
     description: 'Modo escuro minimalista de alto contraste',
     dotColor: '#171717',
-    metaThemeColor: '#0A0A0A',
+    metaThemeColor: '#171717',
+    rootBgColor: '#171717',
     categoryColors: {
       fixas: '#FFFFFF',
       rotina: '#A1A1AA',

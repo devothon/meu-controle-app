@@ -334,15 +334,15 @@ export function ExtratoView({
 
       {/* Busca e Filtros Combináveis */}
       <div className="bg-card rounded-3xl p-4 border border-line shadow-sm space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="relative flex-1 min-w-[220px]">
-            <Search className="w-4 h-4 text-ink-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div className="relative w-full sm:flex-1 sm:min-w-[205px]">
+            <Search className="w-4 h-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar no mês (ex: salário, luz, mercado)..."
-              className="w-full pl-10 pr-9 py-2.5 rounded-2xl bg-subtle border border-line text-base text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent focus:bg-card transition"
+              placeholder="Buscar no mês..."
+              className="w-full pl-9 pr-8 py-2.5 rounded-2xl bg-subtle border border-line text-base text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent focus:bg-card transition"
             />
             {search && (
               <button
@@ -356,7 +356,7 @@ export function ExtratoView({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-ink-secondary bg-subtle rounded-xl px-3 py-2 tabular-nums">
+          <div className="flex flex-wrap items-center gap-2 shrink-0 text-xs font-semibold text-ink-secondary bg-subtle rounded-xl px-3 py-2 tabular-nums">
             <span>
               {filteredEntries.length} {filteredEntries.length === 1 ? 'item' : 'itens'}
             </span>
@@ -415,7 +415,7 @@ export function ExtratoView({
                     setCategoryFilter('all');
                   }
                 }}
-                className={`relative inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition tabular-nums ${
+                className={`relative inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[36px] rounded-xl text-xs font-bold transition tabular-nums ${
                   active
                     ? tab.key === 'all'
                       ? 'text-page'
@@ -445,14 +445,14 @@ export function ExtratoView({
 
         {/* Subfiltros de Área e Comprovante (para Gastos / Tudo) */}
         {typeFilter !== 'incomes' && (
-          <div className="flex items-center gap-2 overflow-x-auto pb-0.5 pt-1 border-t border-line-subtle">
+          <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden pb-0.5 pt-1 border-t border-line-subtle">
             <button
               type="button"
               onClick={() => {
                 playTap();
                 setCategoryFilter('all');
               }}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
+              className={`px-3.5 py-2 min-h-[36px] rounded-full text-xs font-bold whitespace-nowrap transition ${
                 categoryFilter === 'all'
                   ? 'bg-accent text-accent-fg shadow-sm'
                   : 'bg-subtle text-ink-secondary hover:opacity-85'
@@ -469,7 +469,7 @@ export function ExtratoView({
                   playTap();
                   setCategoryFilter(cat.key);
                 }}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[36px] rounded-full text-xs font-bold whitespace-nowrap transition ${
                   categoryFilter === cat.key
                     ? 'bg-accent text-accent-fg shadow-sm'
                     : 'bg-subtle text-ink-secondary hover:opacity-85'

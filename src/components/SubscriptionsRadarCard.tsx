@@ -36,13 +36,13 @@ export function SubscriptionsRadarCard({
 
   if (radar.items.length === 0) {
     return (
-      <section className="bg-card rounded-3xl px-4 py-3.5 border border-line shadow-sm flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2.5 min-w-0 flex-1">
-          <div className="w-8 h-8 rounded-xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
+      <section className="bg-card rounded-3xl px-4 py-4 border border-line shadow-sm flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start sm:items-center gap-2.5 w-full sm:w-auto sm:min-w-0 sm:flex-1">
+          <div className="w-8 h-8 rounded-xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0 mt-0.5 sm:mt-0">
             <Repeat className="w-4 h-4" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <h2 className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
                 Radar de Assinaturas e Contas Fixas
               </h2>
@@ -51,7 +51,7 @@ export function SubscriptionsRadarCard({
                 text="Mostra quanto suas contas recorrentes pesam no mês e no ano inteiro, e avisa antes do vencimento."
               />
             </div>
-            <p className="text-[11px] text-ink-muted leading-snug">
+            <p className="text-[11px] text-ink-muted leading-snug mt-0.5">
               Cadastre suas assinaturas e contas mensais para acompanhar vencimentos e custo anual.
             </p>
           </div>
@@ -64,7 +64,7 @@ export function SubscriptionsRadarCard({
             playTap();
             onGoToRecurringSettings();
           }}
-          className="inline-flex items-center gap-1.5 bg-accent-soft text-accent-soft-ink hover:opacity-85 border border-line text-xs font-extrabold px-3 py-2 rounded-xl transition shrink-0"
+          className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 bg-accent-soft text-accent-soft-ink hover:opacity-85 border border-line text-xs font-extrabold px-3.5 py-2.5 rounded-xl transition shrink-0"
         >
           <Plus className="w-3.5 h-3.5" />
           Cadastrar primeira conta fixa
@@ -245,7 +245,7 @@ export function SubscriptionsRadarCard({
                             playTap();
                             onPayPending(item.pendingTransactionId!);
                           }}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-500 border border-emerald-500/30 text-xs font-extrabold transition shrink-0"
+                          className="inline-flex items-center gap-1 px-3 py-2 min-h-[36px] rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-500 border border-emerald-500/30 text-xs font-extrabold transition shrink-0"
                         >
                           Pagar
                         </motion.button>

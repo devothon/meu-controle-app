@@ -70,7 +70,7 @@ export function RatesHeaderBar({
               const res = await onRefreshRates();
               onNotify(res.message);
             }}
-            className="inline-flex items-center gap-1.5 text-xs font-bold bg-subtle hover:opacity-85 text-ink px-3 py-1.5 rounded-xl border border-line transition disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 text-xs font-bold bg-subtle hover:opacity-85 text-ink px-3 py-2 min-h-[36px] rounded-xl border border-line transition disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingRates ? 'animate-spin' : ''}`} />
             Atualizar taxas
@@ -83,7 +83,7 @@ export function RatesHeaderBar({
               setManualSelic(String(rates.selic).replace('.', ','));
               setShowEditor((v) => !v);
             }}
-            className="p-1.5 rounded-xl bg-subtle text-ink-muted hover:text-ink border border-line transition"
+            className="w-9 h-9 flex items-center justify-center rounded-xl bg-subtle text-ink-muted hover:text-ink border border-line transition"
             title="Editar taxas manualmente"
             aria-label="Editar taxas manualmente"
           >

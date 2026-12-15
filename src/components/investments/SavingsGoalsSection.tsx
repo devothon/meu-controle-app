@@ -330,7 +330,7 @@ export function SavingsGoalsSection({
                               : { goalId: goal.id, mode: 'deposit', amount: 0 }
                           );
                         }}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-accent text-accent-fg hover:bg-accent-hover text-xs font-extrabold shadow-sm transition"
+                        className="inline-flex items-center gap-1 px-3 py-2 min-h-[36px] rounded-xl bg-accent text-accent-fg hover:bg-accent-hover text-xs font-extrabold shadow-sm transition"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         Guardar
@@ -348,7 +348,7 @@ export function SavingsGoalsSection({
                                 : { goalId: goal.id, mode: 'withdraw', amount: 0 }
                             );
                           }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-subtle hover:opacity-85 border border-line text-xs font-bold text-ink-secondary transition"
+                          className="inline-flex items-center gap-1 px-2.5 py-2 min-h-[36px] rounded-xl bg-subtle hover:opacity-85 border border-line text-xs font-bold text-ink-secondary transition"
                         >
                           <Minus className="w-3 h-3" />
                           Retirar

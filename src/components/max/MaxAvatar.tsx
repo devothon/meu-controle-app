@@ -31,7 +31,7 @@ interface MaxAvatarProps {
 }
 
 const SIZE_CLASSES: Record<MaxAvatarSize, string> = {
-  sm: 'w-9 h-9 sm:w-10 sm:h-10 rounded-full overflow-hidden bg-accent-soft/90 border border-line',
+  sm: 'w-9 h-9 sm:w-10 sm:h-10 rounded-full overflow-hidden bg-card border border-line [transform:translateZ(0)]',
   md: 'w-[76px] h-[100px] sm:w-[86px] sm:h-[114px]',
   lg: 'w-[126px] h-[168px]',
 };
@@ -217,7 +217,7 @@ export function MaxAvatar({
           aria-hidden="true"
           animate={shouldReduceMotion ? { opacity: 0.9 } : { y: [0, -2, 0] }}
           transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
-          className="absolute top-0 right-0 px-1.5 py-1 rounded-full bg-card/95 border border-line shadow-sm pointer-events-none flex items-center gap-0.5"
+          className="absolute top-0 right-0 px-1.5 py-1 rounded-full bg-card border border-line shadow-sm pointer-events-none flex items-center gap-0.5"
         >
           {[0, 1, 2].map((dot) => (
             <motion.span

@@ -294,8 +294,8 @@ export function AjustesView({
 
       {/* Conta e Sincronização em Nuvem (PC <-> Celular) */}
       <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+        <div className="flex flex-col items-start gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start sm:items-center gap-3 w-full sm:w-auto sm:min-w-0 sm:flex-1">
             <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
               <Cloud className="w-5 h-5" />
             </div>
@@ -319,14 +319,16 @@ export function AjustesView({
             </div>
           </div>
 
-          <SyncStatusBadge
-            syncState={syncState}
-            onClick={
-              userEmail
-                ? () => void onSyncNow().then((r) => onNotify(r.message))
-                : onOpenAuthModal
-            }
-          />
+          <div className="shrink-0">
+            <SyncStatusBadge
+              syncState={syncState}
+              onClick={
+                userEmail
+                  ? () => void onSyncNow().then((r) => onNotify(r.message))
+                  : onOpenAuthModal
+              }
+            />
+          </div>
         </div>
 
         {userEmail ? (

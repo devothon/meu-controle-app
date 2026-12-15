@@ -58,7 +58,7 @@ export function SyncStatusBadge({
       type="button"
       onClick={onClick}
       title={current.label}
-      className={`inline-flex items-center gap-1.5 border rounded-2xl px-2.5 py-1.5 text-xs font-bold shadow-sm transition active:scale-95 ${current.classes}`}
+      className={`inline-flex items-center gap-1.5 border rounded-2xl px-3 py-2 min-h-[36px] text-xs font-bold shadow-sm transition active:scale-95 ${current.classes}`}
     >
       <Icon className={`w-3.5 h-3.5 shrink-0 ${current.spin ? 'animate-spin' : ''}`} />
       <span>{compact ? current.shortLabel : current.label}</span>

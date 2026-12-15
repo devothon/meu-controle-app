@@ -46,7 +46,19 @@ export function MaxCornerPeek({
   const { reducedMotion, tapScale } = useAppMotion();
   const hasOpenModal = useHasOpenModal();
 
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
   const [isCompanionInView, setIsCompanionInView] = useState<boolean>(activeTab === 'inicio');
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 767px)');
+    const syncViewport = () => setIsMobileViewport(mq.matches);
+    syncViewport();
+    mq.addEventListener('change', syncViewport);
+    return () => mq.removeEventListener('change', syncViewport);
+  }, []);
   const [isPeeking, setIsPeeking] = useState(false);
   const [peekMessage, setPeekMessage] = useState('');
   const [peekMoodOverride, setPeekMoodOverride] = useState<MaxMood | null>(null);
@@ -185,11 +197,11 @@ export function MaxCornerPeek({
     prevPrivacyRef.current = privacyMode;
 
     if (!justEnabled || !maxEnabled || blockedByOverlay || hiddenForDashboardTop) return;
-    showPeek('Viseira fechada! Valores protegidos.', 3500, {
+    showPeek('Viseira fechada! Valores protegidos.', isMobileViewport ? 3000 : 3500, {
       moodOverride: 'privacy',
       withActionChip: false,
     });
-  }, [privacyMode, maxEnabled, blockedByOverlay, hiddenForDashboardTop, showPeek]);
+  }, [privacyMode, maxEnabled, blockedByOverlay, hiddenForDashboardTop, isMobileViewport, showPeek]);
 
   // Gatilho ao vivo 2: celebração (meta batida ou última conta quitada)
   useEffect(() => {
@@ -197,15 +209,15 @@ export function MaxCornerPeek({
     prevCelebratingRef.current = isCelebratingLive;
 
     if (!justCelebrated || !maxEnabled || blockedByOverlay || hiddenForDashboardTop) return;
-    showPeek('PÓDIO! Mandou bem demais!', 5000, {
+    showPeek('PÓDIO! Mandou bem demais!', isMobileViewport ? 3500 : 5000, {
       moodOverride: 'celebrating',
       withActionChip: false,
     });
-  }, [isCelebratingLive, maxEnabled, blockedByOverlay, hiddenForDashboardTop, showPeek]);
+  }, [isCelebratingLive, maxEnabled, blockedByOverlay, hiddenForDashboardTop, isMobileViewport, showPeek]);
 
-  // Gatilho 3: 1ª sessão do dia (apenas quando elegível para aparecer e após intro vista)
+  // Gatilho 3: 1ª sessão do dia (apenas desktop/tablet para não sobrepor botões de ação no mobile)
   useEffect(() => {
-    if (!canRenderWidget || isPeeking) return;
+    if (!canRenderWidget || isMobileViewport || isPeeking) return;
     try {
       const introSeen = window.localStorage.getItem(MAX_INTRO_SEEN_KEY) === 'true';
       if (!introSeen) return;
@@ -220,7 +232,7 @@ export function MaxCornerPeek({
     } catch {
       // ignora indisponibilidade de storage
     }
-  }, [canRenderWidget, isPeeking, brain.headline, showPeek]);
+  }, [canRenderWidget, isMobileViewport, isPeeking, brain.headline, showPeek]);
 
   // Recolhe automaticamente caso algum modal abra ou o MaxCompanionCard volte a aparecer
   useEffect(() => {
@@ -230,6 +242,8 @@ export function MaxCornerPeek({
   }, [blockedByOverlay, hiddenForDashboardTop, isPeeking, retract]);
 
   if (!canRenderWidget) return null;
+  // No mobile (< md), o Max já fica fixo no cabeçalho superior — nunca estacionar sobre cards/botões
+  if (isMobileViewport && !isPeeking) return null;
 
   const activeMood = peekMoodOverride ?? brain.mood;
 
@@ -321,7 +335,7 @@ export function MaxCornerPeek({
               />
             </div>
           </motion.div>
-        ) : (
+        ) : !isMobileViewport ? (
           <motion.button
             key="max-corner-docked"
             type="button"
@@ -334,7 +348,7 @@ export function MaxCornerPeek({
               playTap();
               showPeek(brain.headline, 7000, { withActionChip: true });
             }}
-            className="pointer-events-auto relative flex items-center pl-1.5 pr-1.5 py-1.5 rounded-l-full bg-card/95 backdrop-blur-md border border-r-0 border-line shadow-lg hover:pr-2.5 transition-all"
+            className="hidden md:flex pointer-events-auto relative items-center pl-1.5 pr-1.5 py-1.5 rounded-l-full bg-card border border-r-0 border-line shadow-lg hover:pr-2.5 transition-all"
             title="Chamar Max"
             aria-label="Chamar Max"
           >
@@ -352,7 +366,7 @@ export function MaxCornerPeek({
               />
             )}
           </motion.button>
-        )}
+        ) : null}
       </AnimatePresence>
     </div>
   );

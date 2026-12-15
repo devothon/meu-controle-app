@@ -172,6 +172,7 @@ export function App() {
   const hasCheckedIntroRef = useRef(false);
   const [isCelebratingLive, setIsCelebratingLive] = useState(false);
   const [isParsingStatement, setIsParsingStatement] = useState(false);
+  const [isFabCompact, setIsFabCompact] = useState(false);
   const celebrationTimerRef = useRef<number | null>(null);
   const [maxEnabled] = useMaxEnabled();
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
@@ -193,6 +194,15 @@ export function App() {
     const incSummary = summarizeMonthIncomes(monthExtraIncomes, currentPlan.salary);
     return resolveEffectivePlanAmounts(currentPlan, incSummary.total);
   }, [monthExtraIncomes, currentPlan]);
+
+  useEffect(() => {
+    const updateFab = () => {
+      setIsFabCompact(window.scrollY > 80);
+    };
+    updateFab();
+    window.addEventListener('scroll', updateFab, { passive: true });
+    return () => window.removeEventListener('scroll', updateFab);
+  }, [activeTab]);
 
   useEffect(() => {
     const onRecapSeen = () => setRecapSeenTick((t) => t + 1);
@@ -841,17 +851,15 @@ export function App() {
 
       {/* Cabeçalho Mobile Compacto com Glassmorphism */}
       <header className="md:hidden sticky top-0 z-30 glass-header border-b border-line pt-safe">
-        <div className="px-4 py-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-accent text-accent-fg flex items-center justify-center shadow-sm shrink-0">
+        <div className="px-4 h-14 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <div
+              id="mobile-app-logo"
+              className="w-9 h-9 rounded-xl bg-accent text-accent-fg flex items-center justify-center shadow-sm shrink-0"
+              aria-label="Meus Gastos"
+            >
               <Wallet className="w-4 h-4" />
             </div>
-            <span className="text-sm sm:text-base font-extrabold tracking-tight text-ink truncate">
-              Meus Gastos
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
             {maxEnabled && (
               <MaxHeaderBadge
                 mood={maxBrain.mood}
@@ -860,6 +868,9 @@ export function App() {
                 onClick={() => setIsMaxGuideOpen(true)}
               />
             )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
             <SyncStatusBadge
               syncState={syncState}
               compact
@@ -872,13 +883,15 @@ export function App() {
                 playTap();
                 togglePrivacyMode();
               }}
-              className="p-2 rounded-xl bg-card border border-line text-ink-secondary hover:text-ink shadow-sm transition"
+              className="w-9 h-9 rounded-xl bg-card border border-line text-ink-secondary hover:text-ink shadow-sm flex items-center justify-center shrink-0 transition"
               title={privacyMode ? 'Mostrar valores' : 'Ocultar valores'}
               aria-label={privacyMode ? 'Mostrar valores' : 'Ocultar valores'}
             >
               {privacyMode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </motion.button>
-            <ThemeQuickPicker theme={theme} onChangeTheme={setTheme} />
+            <div className="hidden md:flex">
+              <ThemeQuickPicker theme={theme} onChangeTheme={setTheme} />
+            </div>
           </div>
         </div>
       </header>
@@ -912,7 +925,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={dismissDemoBanner}
-                      className="p-1 text-ink-muted hover:text-ink"
+                      className="w-9 h-9 flex items-center justify-center rounded-xl text-ink-muted hover:text-ink transition shrink-0"
                       aria-label="Ocultar aviso"
                     >
                       <X className="w-4 h-4" />
@@ -1116,14 +1129,30 @@ export function App() {
         type="button"
         whileTap={tapScale}
         onClick={handleOpenNewExpense}
-        className="fixed z-40 right-4 bottom-20 md:right-8 md:bottom-8 inline-flex items-center gap-2 bg-accent hover:bg-accent-hover text-accent-fg font-bold text-sm px-5 py-3.5 rounded-full shadow-xl transition"
+        aria-label="Novo Lançamento"
+        title="Novo Lançamento"
+        className={`fixed z-40 right-4 bottom-20 md:right-8 md:bottom-8 ${
+          activeTab === 'ajustes' ? 'hidden md:inline-flex' : 'inline-flex'
+        } items-center justify-center bg-accent hover:bg-accent-hover text-accent-fg font-bold text-sm rounded-full shadow-xl transition-all duration-200 ease-out motion-reduce:transition-none ${
+          isFabCompact
+            ? 'w-[52px] h-[52px] p-0 gap-0 md:w-auto md:h-auto md:px-5 md:py-3.5 md:gap-2'
+            : 'h-[52px] px-5 gap-2 md:h-auto md:py-3.5'
+        }`}
       >
-        <Plus className="w-5 h-5" />
-        <span>Novo Lançamento</span>
+        <Plus className="w-5 h-5 shrink-0" />
+        <span
+          className={`whitespace-nowrap overflow-hidden transition-all duration-200 ease-out motion-reduce:transition-none ${
+            isFabCompact
+              ? 'max-w-0 opacity-0 md:max-w-[160px] md:opacity-100'
+              : 'max-w-[160px] opacity-100'
+          }`}
+        >
+          Novo Lançamento
+        </span>
       </motion.button>
 
-      {/* Barra Inferior Fixa com Glassmorphism e Pílula Deslizante (Mobile Bottom Navigation) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 glass-nav border-t border-line pb-safe">
+      {/* Barra Inferior Fixa sólida no fundo do tema + safe-area (Mobile Bottom Navigation) */}
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-card border-t border-line pb-safe">
         <div className="grid grid-cols-4 h-16 px-1.5">
           {navItems.map((item) => {
             const Icon = item.icon;

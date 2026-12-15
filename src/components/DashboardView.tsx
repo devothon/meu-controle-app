@@ -344,7 +344,7 @@ export function DashboardView({
                     playTap();
                     onGoToExtratoIncomes();
                   }}
-                  className="flex items-center gap-1.5 sm:gap-2 min-w-0 text-left hover:opacity-80 transition"
+                  className="flex items-center gap-1.5 sm:gap-2 min-w-[32px] min-h-[32px] text-left hover:opacity-80 transition"
                   title="Ver todas as entradas do mês no Extrato"
                 >
                   <div className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg sm:rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
@@ -361,7 +361,7 @@ export function DashboardView({
                     playTap();
                     onOpenNewIncome();
                   }}
-                  className="inline-flex items-center gap-0.5 text-[11px] font-extrabold text-emerald-500 hover:bg-emerald-500/10 px-1.5 py-0.5 rounded-lg transition shrink-0"
+                  className="inline-flex items-center justify-center gap-0.5 min-w-[32px] min-h-[32px] text-[11px] font-extrabold text-emerald-500 hover:bg-emerald-500/10 px-1.5 py-1 rounded-lg transition shrink-0"
                   title="Lançar entrada neste mês"
                   aria-label="Nova entrada"
                 >
@@ -384,7 +384,7 @@ export function DashboardView({
                   playTap();
                   onGoToExtratoIncomes();
                 }}
-                className="text-left text-[10px] sm:text-[11px] font-semibold text-amber-500 hover:underline mt-1 tabular-nums leading-tight"
+                className="text-left text-[10px] sm:text-[11px] font-semibold text-amber-500 hover:underline mt-0.5 py-1.5 min-h-[32px] inline-flex items-center tabular-nums leading-tight"
               >
                 {formatCurrency(incomeSummary.predicted, privacyMode)} previsto
               </button>
@@ -395,7 +395,7 @@ export function DashboardView({
                   playTap();
                   onOpenNewIncome();
                 }}
-                className="text-left text-[10px] sm:text-[11px] font-semibold text-emerald-500 hover:underline mt-1 leading-tight"
+                className="text-left text-[10px] sm:text-[11px] font-semibold text-emerald-500 hover:underline mt-0.5 py-1.5 min-h-[32px] inline-flex items-center leading-tight"
               >
                 + Entrada
               </button>

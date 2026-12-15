@@ -524,7 +524,7 @@ export function ExpenseModal({
                             playTap();
                             handleApplyQuickPreset(preset);
                           }}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                          className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] rounded-full text-xs font-bold border transition ${
                             isSelected
                               ? 'border-accent bg-accent-soft text-accent-soft-ink'
                               : 'border-line bg-subtle text-ink-secondary hover:text-ink'
@@ -635,7 +635,7 @@ export function ExpenseModal({
                   type="text"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Ex: Almoço, Mercado, Conta de luz..."
+                  placeholder="Ex: Almoço, Mercado, Luz..."
                   maxLength={60}
                   className="w-full rounded-xl bg-subtle border border-line px-3.5 py-2.5 text-base font-medium text-ink placeholder:text-ink-muted focus:outline-none focus:border-accent focus:bg-card transition"
                 />
@@ -732,7 +732,7 @@ export function ExpenseModal({
                           key={presetN}
                           type="button"
                           onClick={() => setInstallmentCount(presetN)}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                          className={`px-3 py-2 min-h-[36px] rounded-xl text-xs font-bold border transition ${
                             active
                               ? 'border-accent bg-accent-soft text-accent-soft-ink'
                               : 'border-line bg-card text-ink-secondary hover:bg-subtle'
@@ -995,7 +995,7 @@ export function ExpenseModal({
                         key={chip.label}
                         type="button"
                         onClick={() => handleApplyIncomeChip(chip)}
-                        className={`px-3 py-1.5 rounded-full text-xs font-bold border transition ${
+                        className={`px-3 py-2 min-h-[36px] rounded-full text-xs font-bold border transition ${
                           active
                             ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
                             : 'border-line bg-subtle text-ink-secondary hover:text-ink'
@@ -1040,7 +1040,7 @@ export function ExpenseModal({
                         key={tagItem}
                         type="button"
                         onClick={() => setIncomeTag(tagItem)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                        className={`px-3 py-2 min-h-[36px] rounded-xl text-xs font-bold border transition ${
                           selected
                             ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
                             : 'border-line bg-card text-ink-secondary hover:bg-subtle'
