@@ -489,6 +489,12 @@ const PDF_CREDIT_CONTEXT_REGEX =
 const PDF_DEBIT_CONTEXT_REGEX =
   /\b(?:PIX\s+ENVIADO|ENVIO\s+PIX|TRANSF(?:ERENCIA)?\s+ENVIADA|PAGAMENTO|PAGTO|PAG\s+TITULO|INT\s+PAG|COMPRA|RSHOP|DEBITO|DEB\s+AUT|SAQUE|BOLETO|TARIFA|IOF|ANUIDADE|FATURA|RECARGA|ASSINATURA|QR\s+CODE)\b/;
 
+const CREDIT_CARD_INVOICE_HEADER_REGEX =
+  /\b(?:FATURA\s+(?:DO\s+)?CARTAO|FATURA\s+PICPAY|PICPAY\s+CARD|FATURA\s+MENSAL|FATURA\s+FECHADA|LIMITE\s+TOTAL|LIMITE\s+DE\s+CREDITO|PAGAMENTO\s+MINIMO|RESUMO\s+DA\s+FATURA|TOTAL\s+DA\s+FATURA|VENCIMENTO\s+DA\s+FATURA|CARTAO\s+DE\s+CREDITO)\b/;
+
+const INVOICE_SELF_PAYMENT_REGEX =
+  /\b(?:PAGAMENTO\s+(?:DE\s+|DA\s+)?FATURA|PAGAMENTO\s+RECEBIDO|CREDITO\s+DE\s+FATURA|PAGAMENTO\s+EFETUADO\s+FATURA)\b/;
+
 interface PdfCandidateTx {
   dateIso: string;
   description: string;
@@ -506,6 +512,9 @@ export function parsePdfTextLines(
 ): RawSplitExtractions {
   const lines = rawLines.map(normalizePdfLine).filter((l) => l.length > 0);
   if (lines.length === 0) return { debits: [], credits: [] };
+
+  const headerSample = normalizeDescription(lines.slice(0, 40).join(' '));
+  const isCreditCardInvoice = CREDIT_CARD_INVOICE_HEADER_REGEX.test(headerSample);
 
   // Detecta o ano predominante do documento (preferindo datas completas DD/MM/202X)
   let detectedYear = fallbackYear;
@@ -638,17 +647,32 @@ export function parsePdfTextLines(
     });
   }
 
-  // Etapa 3: Resolve sinal final por contexto quando o banco omite +/- no valor
+  // Etapa 3: Resolve sinal final (convenção de fatura de cartão vs. extrato de conta corrente)
   const debits: RawExtractedTx[] = [];
   const credits: RawExtractedTx[] = [];
 
   for (const cand of candidates) {
+    const normDesc = normalizeDescription(cand.description);
+
+    // Em faturas de cartão, ignora pagamento da própria fatura para não duplicar com o extrato da conta
+    if (isCreditCardInvoice && INVOICE_SELF_PAYMENT_REGEX.test(normDesc)) {
+      continue;
+    }
+
     let finalSign: -1 | 1;
 
-    if (cand.explicitSign !== 0) {
+    if (isCreditCardInvoice) {
+      // Em fatura de cartão (PicPay Card, Nubank, Itaú): compras vêm sem sinal (ou +) e estornos/créditos vêm com '-'
+      if (cand.explicitSign === -1) {
+        finalSign = 1;
+      } else if (PDF_CREDIT_CONTEXT_REGEX.test(normDesc)) {
+        finalSign = 1;
+      } else {
+        finalSign = -1;
+      }
+    } else if (cand.explicitSign !== 0) {
       finalSign = cand.explicitSign;
     } else {
-      const normDesc = normalizeDescription(cand.description);
       if (PDF_CREDIT_CONTEXT_REGEX.test(normDesc)) {
         finalSign = 1;
       } else if (PDF_DEBIT_CONTEXT_REGEX.test(normDesc)) {
