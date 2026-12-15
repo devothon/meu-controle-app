@@ -164,11 +164,12 @@
 
 @layer base {
   html {
-    background-color: var(--bg-page);
+    background-color: var(--bg-card);
+    color-scheme: light;
     -webkit-tap-highlight-color: transparent;
   }
   body {
-    background-color: var(--bg-page);
+    background-color: var(--bg-card);
     color: var(--text-primary);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -177,6 +178,7 @@
   [data-theme='pb'],
   [data-theme='pb'] body {
     background-color: var(--bg-card);
+    color-scheme: dark;
   }
   /* Evita zoom automático do Safari no iPhone ao tocar em inputs e estabiliza números */
   input,

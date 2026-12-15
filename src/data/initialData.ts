@@ -28,8 +28,8 @@ export const THEMES: ThemeMeta[] = [
     label: 'Azul',
     description: 'Clássico, calmo e confiável',
     dotColor: '#2563EB',
-    metaThemeColor: '#2563EB',
-    rootBgColor: '#F8FAFC',
+    metaThemeColor: '#FFFFFF',
+    rootBgColor: '#FFFFFF',
     categoryColors: {
       fixas: '#2563EB',
       rotina: '#0EA5E9',
@@ -44,8 +44,8 @@ export const THEMES: ThemeMeta[] = [
     label: 'Roxo',
     description: 'Moderno e cheio de personalidade',
     dotColor: '#7C3AED',
-    metaThemeColor: '#7C3AED',
-    rootBgColor: '#FAF7FF',
+    metaThemeColor: '#FFFFFF',
+    rootBgColor: '#FFFFFF',
     categoryColors: {
       fixas: '#7C3AED',
       rotina: '#A855F7',
@@ -60,8 +60,8 @@ export const THEMES: ThemeMeta[] = [
     label: 'Rosa',
     description: 'Delicado, leve e vibrante',
     dotColor: '#F261AC',
-    metaThemeColor: '#F261AC',
-    rootBgColor: '#FFF8FC',
+    metaThemeColor: '#FFFFFF',
+    rootBgColor: '#FFFFFF',
     categoryColors: {
       fixas: '#F261AC',
       rotina: '#F78CC4',

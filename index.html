@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#2563EB" id="meta-theme-color" />
+    <meta name="theme-color" content="#0A0A0A" id="meta-theme-color" />
     <meta
       name="description"
       content="Controle seus gastos do mês e seus investimentos de forma simples, rápida e sem estresse."
@@ -30,23 +30,19 @@
         var savedTheme = localStorage.getItem('meu-controle-theme');
         var themeKey =
           savedTheme && ['azul', 'roxo', 'rosa', 'pb'].includes(savedTheme) ? savedTheme : 'azul';
-        var themeMetaMap = {
-          azul: '#2563EB',
-          roxo: '#7C3AED',
-          rosa: '#F261AC',
+        var navSurfaceMap = {
+          azul: '#FFFFFF',
+          roxo: '#FFFFFF',
+          rosa: '#FFFFFF',
           pb: '#171717',
         };
-        var rootBgMap = {
-          azul: '#F8FAFC',
-          roxo: '#FAF7FF',
-          rosa: '#FFF8FC',
-          pb: '#171717',
-        };
+        var surfaceColor = navSurfaceMap[themeKey];
         document.documentElement.setAttribute('data-theme', themeKey);
-        document.documentElement.style.backgroundColor = rootBgMap[themeKey];
+        document.documentElement.style.backgroundColor = surfaceColor;
+        document.documentElement.style.colorScheme = themeKey === 'pb' ? 'dark' : 'light';
         var metaThemeEl = document.getElementById('meta-theme-color');
         if (metaThemeEl) {
-          metaThemeEl.setAttribute('content', themeMetaMap[themeKey]);
+          metaThemeEl.setAttribute('content', surfaceColor);
         }
       } catch (e) {}
     </script>

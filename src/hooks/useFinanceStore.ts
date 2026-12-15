@@ -401,11 +401,13 @@ export function useFinanceStore() {
     return 'synced';
   }, [user, isOnline, hasSyncOfflinePending, isSyncing]);
 
-  // Sincroniza atributo data-theme, fundo raiz e meta tags mobile
+  // Sincroniza atributo data-theme, color-scheme, fundo raiz e meta tags mobile
   useEffect(() => {
     const themeMeta = THEME_MAP[data.theme];
+    const isDark = data.theme === 'pb';
     document.documentElement.setAttribute('data-theme', data.theme);
     document.documentElement.style.backgroundColor = themeMeta.rootBgColor;
+    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
     if (document.body) {
       document.body.style.backgroundColor = themeMeta.rootBgColor;
     }
@@ -428,7 +430,7 @@ export function useFinanceStore() {
     if (metaAppleStatus) {
       metaAppleStatus.setAttribute(
         'content',
-        data.theme === 'pb' ? 'black-translucent' : 'default'
+        isDark ? 'black-translucent' : 'default'
       );
     }
   }, [data.theme]);
