@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",
+    "framer-motion": "^15.0.2",
     "localforage": "^1.10.0",
     "lucide-react": "^0.460.0",
     "pdfjs-dist": "^4.8.69",

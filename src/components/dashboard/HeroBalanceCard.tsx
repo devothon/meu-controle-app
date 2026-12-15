@@ -14,6 +14,9 @@ import {
   getDaysInMonth,
   getTodayISO,
 } from '../../utils/format';
+import { InfoTip } from '../InfoTip';
+import { AnimatedCurrency } from '../motion/AnimatedCurrency';
+import { GpuProgressBar } from '../motion/MotionCard';
 
 interface HeroBalanceCardProps {
   selectedMonth: string;
@@ -98,8 +101,13 @@ export function HeroBalanceCard({
   return (
     <section className="hero-themed rounded-3xl p-5 sm:p-7 shadow-lg border border-line/30 relative overflow-hidden transition-all space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-sm sm:text-base font-semibold opacity-90">
-          Disponível para gastar
+        <span className="inline-flex items-center gap-1.5 text-sm sm:text-base font-semibold opacity-90">
+          <span>Disponível para gastar</span>
+          <InfoTip
+            variant="hero"
+            title="Como esse valor é calculado?"
+            text="É o que sobra das suas entradas depois de reservar sua meta de investimento e separar o dinheiro das contas já pagas e a pagar."
+          />
         </span>
 
         <span
@@ -125,19 +133,19 @@ export function HeroBalanceCard({
       </div>
 
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div className="text-3xl sm:text-5xl font-extrabold tracking-tight">
-          {formatCurrency(available, privacyMode)}
+        <div className="text-3xl sm:text-5xl font-extrabold tracking-tight tabular-nums">
+          <AnimatedCurrency value={available} privacyMode={privacyMode} />
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           {pendingTotal > 0 && (
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-white/15 backdrop-blur-sm px-3 py-1.5 rounded-xl">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-white/15 backdrop-blur-sm px-3 py-1.5 rounded-xl tabular-nums">
               <Clock className="w-3.5 h-3.5 shrink-0" />
               Desconta {formatCurrency(pendingTotal, privacyMode)} ainda a pagar
             </span>
           )}
           {predictedIncomeTotal > 0 && (
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-white/15 backdrop-blur-sm px-3 py-1.5 rounded-xl">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-white/15 backdrop-blur-sm px-3 py-1.5 rounded-xl tabular-nums">
               <Clock className="w-3.5 h-3.5 shrink-0" />
               Inclui {formatCurrency(predictedIncomeTotal, privacyMode)} previsto
             </span>
@@ -150,10 +158,10 @@ export function HeroBalanceCard({
         <div className="rounded-2xl bg-white/14 backdrop-blur-sm px-3.5 py-2.5 flex items-center gap-2.5 text-xs sm:text-sm font-bold">
           <CalendarClock className="w-4 h-4 shrink-0 opacity-90" />
           {available > 0 ? (
-            <span>
+            <span className="tabular-nums">
               Você tem{' '}
               <strong className="underline decoration-white/50 underline-offset-2">
-                {formatCurrency(dailyAllowance, privacyMode)} por dia
+                <AnimatedCurrency value={dailyAllowance} privacyMode={privacyMode} /> por dia
               </strong>{' '}
               até o fim do mês ({daysRemainingIncludingToday}{' '}
               {daysRemainingIncludingToday === 1 ? 'dia restante' : 'dias restantes'})
@@ -178,25 +186,23 @@ export function HeroBalanceCard({
       )}
 
       <div className="space-y-1.5 pt-0.5">
-        <div className="flex items-center justify-between text-xs font-semibold opacity-90">
+        <div className="flex items-center justify-between text-xs font-semibold opacity-90 tabular-nums">
           <span>Uso do dinheiro livre no mês</span>
           <span>{monthProgressPct}% usado</span>
         </div>
-        <div
-          className="w-full h-2.5 rounded-full overflow-hidden"
-          style={{ backgroundColor: 'var(--hero-track)' }}
-        >
-          <div
-            className={`h-full rounded-full transition-all duration-500 ${
-              overallStatus === 'red'
-                ? 'bg-rose-400'
-                : overallStatus === 'yellow'
-                  ? 'bg-amber-300'
-                  : 'bg-white'
-            }`}
-            style={{ width: `${monthProgressPct}%` }}
-          />
-        </div>
+        <GpuProgressBar
+          percentage={monthProgressPct}
+          heightClassName="h-2.5"
+          trackClassName=""
+          trackStyle={{ backgroundColor: 'var(--hero-track)' }}
+          barClassName={
+            overallStatus === 'red'
+              ? 'bg-rose-400'
+              : overallStatus === 'yellow'
+                ? 'bg-amber-300'
+                : 'bg-white'
+          }
+        />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">

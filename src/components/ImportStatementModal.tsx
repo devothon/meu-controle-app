@@ -41,6 +41,8 @@ import {
 } from '../types';
 import { INCOME_TAGS } from '../utils/budgetMath';
 import { formatCurrency, formatDateBR } from '../utils/format';
+import { BottomSheetModal } from './motion/BottomSheetModal';
+import { UnsavedChangesBanner } from './UnsavedChangesBanner';
 import { ImportReviewRow } from './import/ImportReviewRow';
 
 interface ImportStatementModalProps {
@@ -92,6 +94,8 @@ export function ImportStatementModal({
   const [rawSampleLines, setRawSampleLines] = useState<string[]>([]);
   const [showSampleLines, setShowSampleLines] = useState(false);
   const [copiedSample, setCopiedSample] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
 
   const activeItems = useMemo(() => {
     return items
@@ -138,8 +142,6 @@ export function ImportStatementModal({
 
   const totalSelectedCount = selectedExpenseItems.length + selectedIncomeItems.length;
 
-  if (!isOpen) return null;
-
   const resetModalState = () => {
     setIsLoading(false);
     setError('');
@@ -155,11 +157,24 @@ export function ImportStatementModal({
     setRawSampleLines([]);
     setShowSampleLines(false);
     setCopiedSample(false);
+    setIsSubmitting(false);
+    setShowDiscardConfirm(false);
   };
 
   const handleClose = () => {
     resetModalState();
     onClose();
+  };
+
+  const isDirty = hasParsedFile && (items.length > 0 || incomeItems.length > 0);
+
+  const handleRequestClose = () => {
+    if (isLoading || isSubmitting) return;
+    if (isDirty) {
+      setShowDiscardConfirm(true);
+      return;
+    }
+    handleClose();
   };
 
   const handleSelectFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -296,50 +311,55 @@ export function ImportStatementModal({
   };
 
   const handleConfirm = () => {
-    if (totalSelectedCount === 0) return;
+    if (isSubmitting || totalSelectedCount === 0) return;
 
-    const newExpenses: NewExpenseInput[] = [];
-    const reconciledExpenses: ReconciledExpenseImport[] = [];
+    setIsSubmitting(true);
+    try {
+      const newExpenses: NewExpenseInput[] = [];
+      const reconciledExpenses: ReconciledExpenseImport[] = [];
 
-    for (const it of selectedExpenseItems) {
-      if (it.matchedPendingExpense && it.reconcileEnabled) {
-        reconciledExpenses.push({
-          pendingExpenseId: it.matchedPendingExpense.id,
-          realAmount: it.amount,
-          paidDate: it.date,
-          paymentMethod: it.paymentMethod,
-          importHash: it.importHash,
-        });
-      } else {
-        newExpenses.push({
-          date: it.date,
-          description: it.description.trim() || it.rawDescription,
-          amount: it.amount,
-          category: it.category,
-          paymentMethod: it.paymentMethod,
-          status: 'pago',
-          importHash: it.importHash,
-        });
+      for (const it of selectedExpenseItems) {
+        if (it.matchedPendingExpense && it.reconcileEnabled) {
+          reconciledExpenses.push({
+            pendingExpenseId: it.matchedPendingExpense.id,
+            realAmount: it.amount,
+            paidDate: it.date,
+            paymentMethod: it.paymentMethod,
+            importHash: it.importHash,
+          });
+        } else {
+          newExpenses.push({
+            date: it.date,
+            description: it.description.trim() || it.rawDescription,
+            amount: it.amount,
+            category: it.category,
+            paymentMethod: it.paymentMethod,
+            status: 'pago',
+            importHash: it.importHash,
+          });
+        }
       }
+
+      const newIncomes: NewExtraIncomeInput[] = selectedIncomeItems.map((inc) => ({
+        date: inc.date,
+        description: inc.description.trim() || inc.rawDescription,
+        amount: inc.amount,
+        status: 'recebido',
+        tag: inc.tag,
+        importHash: inc.importHash,
+      }));
+
+      onConfirmImportBatch({
+        newExpenses,
+        reconciledExpenses,
+        newIncomes,
+        learnedRules,
+        newIgnoredRules: newIgnoredKeys,
+      });
+      handleClose();
+    } finally {
+      setIsSubmitting(false);
     }
-
-    const newIncomes: NewExtraIncomeInput[] = selectedIncomeItems.map((inc) => ({
-      date: inc.date,
-      description: inc.description.trim() || inc.rawDescription,
-      amount: inc.amount,
-      status: 'recebido',
-      tag: inc.tag,
-      importHash: inc.importHash,
-    }));
-
-    onConfirmImportBatch({
-      newExpenses,
-      reconciledExpenses,
-      newIncomes,
-      learnedRules,
-      newIgnoredRules: newIgnoredKeys,
-    });
-    handleClose();
   };
 
   const handleCopySample = async () => {
@@ -355,42 +375,80 @@ export function ImportStatementModal({
   };
 
   const learnedCount = Object.keys(learnedRules).length;
+  const newExpensesCount = Math.max(0, selectedExpenseItems.length - reconciledCount);
+  const selectedIncomesCount = selectedIncomeItems.length;
+
+  const submitButtonLabel = (() => {
+    if (isSubmitting) return 'Importando lançamentos...';
+    if (totalSelectedCount === 0) return 'Selecione ao menos 1 item para importar';
+
+    const actionParts: string[] = [];
+    if (newExpensesCount > 0) {
+      actionParts.push(
+        `Importar ${newExpensesCount} ${newExpensesCount === 1 ? 'gasto' : 'gastos'}`
+      );
+    }
+    if (reconciledCount > 0) {
+      const verb = actionParts.length > 0 ? 'quitar' : 'Quitar';
+      actionParts.push(
+        `${verb} ${reconciledCount} ${reconciledCount === 1 ? 'conta' : 'contas'}`
+      );
+    }
+    if (selectedIncomesCount > 0) {
+      const verb = actionParts.length > 0 ? 'importar' : 'Importar';
+      actionParts.push(
+        `${verb} ${selectedIncomesCount} ${selectedIncomesCount === 1 ? 'entrada' : 'entradas'}`
+      );
+    }
+
+    if (actionParts.length === 1) return actionParts[0];
+    if (actionParts.length === 2) return `${actionParts[0]} e ${actionParts[1]}`;
+    return `${actionParts[0]}, ${actionParts[1]} e ${actionParts[2]}`;
+  })();
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-sm p-0 sm:p-4"
-      onClick={handleClose}
+    <BottomSheetModal
+      isOpen={isOpen}
+      onClose={handleRequestClose}
+      maxWidthClass="sm:max-w-2xl"
+      panelClassName="flex flex-col max-h-[92vh] overflow-hidden"
     >
-      <div
-        className="w-full sm:max-w-2xl bg-card rounded-t-3xl sm:rounded-3xl shadow-2xl border border-line flex flex-col max-h-[92vh] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-line">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
-              <FileSpreadsheet className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-extrabold text-ink truncate">
-                Importar Extrato Bancário
-              </h2>
-              <p className="text-xs text-ink-muted truncate">
-                Classificação automática e conciliação inteligente de contas a pagar
-              </p>
-            </div>
+      <div className="flex items-center justify-between gap-3 px-5 pb-4 pt-2 sm:py-4 border-b border-line">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
+            <FileSpreadsheet className="w-5 h-5" />
           </div>
-
-          <button
-            type="button"
-            onClick={handleClose}
-            className="p-2 rounded-full bg-subtle text-ink-muted hover:text-ink transition shrink-0"
-            aria-label="Fechar"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-extrabold text-ink leading-snug tracking-tight">
+              Importar Extrato Bancário
+            </h2>
+            <p className="text-xs text-ink-muted leading-snug mt-0.5">
+              Classificação automática e conciliação inteligente de contas a pagar
+            </p>
+          </div>
         </div>
 
+        <button
+          type="button"
+          onClick={handleRequestClose}
+          className="p-2 rounded-full bg-subtle text-ink-muted hover:text-ink transition shrink-0"
+          aria-label="Fechar"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {showDiscardConfirm && (
+            <UnsavedChangesBanner
+              message="Você já carregou os lançamentos deste extrato. Deseja fechar sem importar?"
+              onKeepEditing={() => setShowDiscardConfirm(false)}
+              onDiscard={() => {
+                setShowDiscardConfirm(false);
+                handleClose();
+              }}
+            />
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -765,18 +823,20 @@ export function ImportStatementModal({
           <div className="px-5 py-4 border-t border-line bg-card">
             <button
               type="button"
-              disabled={totalSelectedCount === 0}
+              disabled={totalSelectedCount === 0 || isSubmitting}
               onClick={handleConfirm}
               className="w-full flex items-center justify-center gap-2 bg-accent hover:bg-accent-hover disabled:opacity-40 text-accent-fg font-bold text-base py-3.5 rounded-2xl shadow-md transition"
             >
-              <Check className="w-5 h-5" />
-              Confirmar importação ({totalSelectedCount}{' '}
-              {totalSelectedCount === 1 ? 'item selecionado' : 'itens selecionados'})
+              {isSubmitting ? (
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : (
+                <Check className="w-5 h-5" />
+              )}
+              {submitButtonLabel}
             </button>
           </div>
         )}
-      </div>
-    </div>
+    </BottomSheetModal>
   );
 }
 

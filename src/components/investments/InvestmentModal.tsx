@@ -1,10 +1,15 @@
-import { Check, X } from 'lucide-react';
+import { motion } from 'framer-motion';
+import { Check, Loader2, X } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { INVESTMENT_SHORTCUTS } from '../../data/initialData';
 import { NewInvestmentInput } from '../../hooks/useFinanceStore';
 import { Investment, YieldType } from '../../types';
 import { getTodayISO } from '../../utils/format';
+import { playTap } from '../../utils/soundEngine';
 import { CurrencyInput } from '../CurrencyInput';
+import { BottomSheetModal } from '../motion/BottomSheetModal';
+import { useAppMotion } from '../motion/useAppMotion';
+import { UnsavedChangesBanner } from '../UnsavedChangesBanner';
 
 interface InvestmentModalProps {
   isOpen: boolean;
@@ -19,6 +24,7 @@ export function InvestmentModal({
   onClose,
   onSave,
 }: InvestmentModalProps) {
+  const { tapScale } = useAppMotion();
   const todayIso = getTodayISO();
 
   const [amount, setAmount] = useState<number>(0);
@@ -29,6 +35,8 @@ export function InvestmentModal({
   const [yieldPercentStr, setYieldPercentStr] = useState<string>('100');
   const [institutionOrGoal, setInstitutionOrGoal] = useState<string>('');
   const [formError, setFormError] = useState<string>('');
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState<boolean>(false);
 
   const applyShortcut = (shortcutId: string) => {
     const sc = INVESTMENT_SHORTCUTS.find((s) => s.id === shortcutId);
@@ -42,6 +50,8 @@ export function InvestmentModal({
   useEffect(() => {
     if (!isOpen) return;
     setFormError('');
+    setIsSubmitting(false);
+    setShowDiscardConfirm(false);
     if (editingItem) {
       setAmount(editingItem.amount);
       setDate(editingItem.date);
@@ -63,59 +73,91 @@ export function InvestmentModal({
     }
   }, [isOpen, editingItem]);
 
-  if (!isOpen) return null;
+  const isDirty = editingItem
+    ? amount !== editingItem.amount ||
+      date !== editingItem.date ||
+      typeName !== (editingItem.type || 'CDB') ||
+      yieldType !== (editingItem.yieldType ?? 'cdi') ||
+      yieldPercentStr !==
+        String(typeof editingItem.yieldPercent === 'number' ? editingItem.yieldPercent : 100) ||
+      institutionOrGoal !== editingItem.institutionOrGoal
+    : amount > 0 || institutionOrGoal.trim() !== '';
+
+  const handleRequestClose = () => {
+    if (isSubmitting) return;
+    if (isDirty) {
+      setShowDiscardConfirm(true);
+      return;
+    }
+    onClose();
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
     if (amount <= 0) {
       setFormError('Informe o valor que você guardou.');
       return;
     }
-    const parsedPct = Number(yieldPercentStr.replace(',', '.'));
-    const safePct = Number.isFinite(parsedPct) && parsedPct >= 0 ? parsedPct : 100;
-    const cleanGoal = institutionOrGoal.trim() || typeName;
+    setIsSubmitting(true);
+    try {
+      const parsedPct = Number(yieldPercentStr.replace(',', '.'));
+      const safePct = Number.isFinite(parsedPct) && parsedPct >= 0 ? parsedPct : 100;
+      const cleanGoal = institutionOrGoal.trim() || typeName;
 
-    onSave(
-      {
-        amount,
-        date: date || todayIso,
-        type: typeName,
-        institutionOrGoal: cleanGoal,
-        yieldType,
-        yieldPercent: yieldType === 'poupanca' ? 100 : yieldType === 'nenhum' ? 0 : safePct,
-      },
-      editingItem ?? undefined
-    );
-    onClose();
+      onSave(
+        {
+          amount,
+          date: date || todayIso,
+          type: typeName,
+          institutionOrGoal: cleanGoal,
+          yieldType,
+          yieldPercent: yieldType === 'poupanca' ? 100 : yieldType === 'nenhum' ? 0 : safePct,
+        },
+        editingItem ?? undefined
+      );
+      onClose();
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4"
-      onClick={onClose}
+    <BottomSheetModal
+      isOpen={isOpen}
+      onClose={handleRequestClose}
+      maxWidthClass="sm:max-w-md"
+      panelClassName="px-5 pb-5 pt-2 sm:p-6 max-h-[92vh] overflow-y-auto"
     >
-      <div
-        className="w-full sm:max-w-md bg-card rounded-t-3xl sm:rounded-3xl shadow-2xl border border-line p-5 sm:p-6 max-h-[92vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h2 className="text-lg font-extrabold text-ink">
-              {editingItem ? 'Editar investimento' : 'Novo investimento'}
-            </h2>
-            <p className="text-xs text-ink-muted">
-              Escolha onde guardou para calcular o rendimento sozinho
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-full bg-subtle text-ink-muted hover:text-ink transition"
-            aria-label="Fechar"
-          >
-            <X className="w-5 h-5" />
-          </button>
+      <div className="flex items-center justify-between mb-4">
+        <div>
+          <h2 className="text-lg font-extrabold text-ink tracking-tight">
+            {editingItem ? 'Editar investimento' : 'Novo investimento'}
+          </h2>
+          <p className="text-xs text-ink-muted">
+            Escolha onde guardou para calcular o rendimento sozinho
+          </p>
         </div>
+        <button
+          type="button"
+          onClick={handleRequestClose}
+          className="p-2 rounded-full bg-subtle text-ink-muted hover:text-ink transition"
+          aria-label="Fechar"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      {showDiscardConfirm && (
+        <UnsavedChangesBanner
+          onKeepEditing={() => setShowDiscardConfirm(false)}
+          onDiscard={() => {
+            setShowDiscardConfirm(false);
+            onClose();
+          }}
+        />
+      )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
@@ -148,10 +190,14 @@ export function InvestmentModal({
               {INVESTMENT_SHORTCUTS.map((sc) => {
                 const selected = selectedShortcutId === sc.id;
                 return (
-                  <button
+                  <motion.button
                     key={sc.id}
                     type="button"
-                    onClick={() => applyShortcut(sc.id)}
+                    whileTap={tapScale}
+                    onClick={() => {
+                      playTap();
+                      applyShortcut(sc.id);
+                    }}
                     className={`px-3 py-2 rounded-xl border-2 text-xs font-bold transition ${
                       selected
                         ? 'border-accent bg-accent-soft text-accent-soft-ink'
@@ -159,7 +205,7 @@ export function InvestmentModal({
                     }`}
                   >
                     {sc.chipLabel}
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
@@ -182,8 +228,8 @@ export function InvestmentModal({
                 <option value="cdi">% do CDI</option>
                 <option value="selic">% da Selic</option>
                 <option value="poupanca">Poupança</option>
-                <option value="prefixado">Prefixado (% a.a.)</option>
-                <option value="nenhum">Sem taxa fixa</option>
+                <option value="prefixado">Taxa fixa (% ao ano)</option>
+                <option value="nenhum">Sem rendimento automático</option>
               </select>
             </div>
 
@@ -260,13 +306,21 @@ export function InvestmentModal({
 
           <button
             type="submit"
-            className="w-full flex items-center justify-center gap-2 bg-accent hover:bg-accent-hover text-accent-fg font-bold text-base py-3.5 rounded-2xl shadow-md transition"
+            disabled={isSubmitting}
+            className="w-full flex items-center justify-center gap-2 bg-accent hover:bg-accent-hover text-accent-fg font-bold text-base py-3.5 rounded-2xl shadow-md transition disabled:opacity-50"
           >
-            <Check className="w-5 h-5" />
-            {editingItem ? 'Salvar alterações' : 'Salvar investimento'}
+            {isSubmitting ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : (
+              <Check className="w-5 h-5" />
+            )}
+            {isSubmitting
+              ? 'Salvando...'
+              : editingItem
+                ? 'Salvar alterações'
+                : 'Registrar aporte'}
           </button>
         </form>
-      </div>
-    </div>
+    </BottomSheetModal>
   );
 }

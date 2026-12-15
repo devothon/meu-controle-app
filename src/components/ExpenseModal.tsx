@@ -1,3 +1,4 @@
+import { motion } from 'framer-motion';
 import {
   ArrowDownCircle,
   ArrowUpCircle,
@@ -42,6 +43,10 @@ import {
 } from '../utils/format';
 import { CategoryIcon, PaymentIcon } from './CategoryIcon';
 import { CurrencyInput } from './CurrencyInput';
+import { BottomSheetModal } from './motion/BottomSheetModal';
+import { SPRING_SNAPPY, useAppMotion } from './motion/useAppMotion';
+import { UnsavedChangesBanner } from './UnsavedChangesBanner';
+import { playTap } from '../utils/soundEngine';
 
 export type TransactionTabMode = 'expense' | 'income';
 
@@ -92,6 +97,7 @@ export function ExpenseModal({
   onSaveExpense,
   onSaveIncome,
 }: ExpenseModalProps) {
+  const { reducedMotion, tapScale } = useAppMotion();
   const [tabMode, setTabMode] = useState<TransactionTabMode>('expense');
 
   // Campos comuns
@@ -111,6 +117,8 @@ export function ExpenseModal({
   const [pendingBlob, setPendingBlob] = useState<Blob | undefined>(undefined);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isCompressing, setIsCompressing] = useState<boolean>(false);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState<boolean>(false);
 
   // Campos de Entrada
   const [incomeStatus, setIncomeStatus] = useState<IncomeStatus>('recebido');
@@ -146,6 +154,8 @@ export function ExpenseModal({
     if (!isOpen) return;
     setError('');
     setIsCompressing(false);
+    setIsSubmitting(false);
+    setShowDiscardConfirm(false);
     setPendingBlob(undefined);
 
     const today = getTodayISO();
@@ -224,9 +234,50 @@ export function ExpenseModal({
     };
   }, [isOpen, tabMode, attachmentMeta, pendingBlob]);
 
-  if (!isOpen) return null;
-
   const isEditing = Boolean(editingExpense || editingIncome);
+
+  const isDirty = (() => {
+    if (editingExpense) {
+      const origStatus = editingExpense.status === 'pendente' ? 'pendente' : 'pago';
+      return (
+        amount !== editingExpense.amount ||
+        description !== editingExpense.description ||
+        category !== editingExpense.category ||
+        paymentMethod !== editingExpense.paymentMethod ||
+        date !== editingExpense.date ||
+        status !== origStatus ||
+        isEstimated !== Boolean(editingExpense.isEstimated) ||
+        Boolean(pendingBlob) ||
+        (attachmentMeta?.id ?? '') !== (editingExpense.attachmentMeta?.id ?? '')
+      );
+    }
+    if (editingIncome) {
+      const origStatus = editingIncome.status === 'previsto' ? 'previsto' : 'recebido';
+      return (
+        amount !== editingIncome.amount ||
+        description !== editingIncome.description ||
+        date !== editingIncome.date ||
+        incomeStatus !== origStatus ||
+        incomeTag !== normalizeIncomeTag(editingIncome.tag)
+      );
+    }
+    return (
+      amount > 0 ||
+      description.trim() !== '' ||
+      Boolean(attachmentMeta) ||
+      Boolean(pendingBlob) ||
+      installmentCount > 1
+    );
+  })();
+
+  const handleRequestClose = () => {
+    if (isSubmitting || isCompressing) return;
+    if (isDirty) {
+      setShowDiscardConfirm(true);
+      return;
+    }
+    onClose();
+  };
 
   const handleApplyQuickPreset = (preset: QuickPreset) => {
     setDescription(preset.label);
@@ -263,6 +314,8 @@ export function ExpenseModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting || isCompressing) return;
+
     if (amount <= 0) {
       setError(
         tabMode === 'income'
@@ -272,147 +325,180 @@ export function ExpenseModal({
       return;
     }
 
-    if (tabMode === 'income') {
-      const cleanIncomeDesc = description.trim() || incomeTag || 'Entrada';
-      onSaveIncome(
+    setIsSubmitting(true);
+    try {
+      if (tabMode === 'income') {
+        const cleanIncomeDesc = description.trim() || incomeTag || 'Entrada';
+        onSaveIncome(
+          {
+            amount,
+            description: cleanIncomeDesc,
+            date: date || getTodayISO(),
+            status: incomeStatus,
+            tag: incomeTag,
+            recurringId: editingIncome?.recurringId,
+            importHash: editingIncome?.importHash,
+          },
+          editingIncome?.id,
+          { createMonthlyRecurring: !editingIncome && repeatMonthlyIncome }
+        );
+        onClose();
+        return;
+      }
+
+      if (
+        editingExpense?.attachmentMeta?.id &&
+        editingExpense.attachmentMeta.id !== attachmentMeta?.id
+      ) {
+        void deleteAttachmentBlob(editingExpense.attachmentMeta.id);
+      }
+
+      const cleanDesc =
+        description.trim() ||
+        CATEGORIES.find((c) => c.key === category)?.shortLabel ||
+        'Gasto';
+
+      const effectiveEstimated = status === 'pendente' && isEstimated;
+
+      const effectiveInstallments: InstallmentPlanInput | undefined =
+        !editingExpense && paymentMethod === 'Crédito' && installmentCount > 1
+          ? { count: installmentCount, amountMode: installmentMode }
+          : undefined;
+
+      await onSaveExpense(
         {
           amount,
-          description: cleanIncomeDesc,
+          status,
+          isEstimated: effectiveEstimated,
+          estimatedAmount: effectiveEstimated
+            ? amount
+            : editingExpense?.estimatedAmount,
+          description: cleanDesc,
+          category,
+          paymentMethod,
           date: date || getTodayISO(),
-          status: incomeStatus,
-          tag: incomeTag,
-          recurringId: editingIncome?.recurringId,
-          importHash: editingIncome?.importHash,
+          importHash: editingExpense?.importHash,
+          recurringId: editingExpense?.recurringId,
+          installmentGroupId: editingExpense?.installmentGroupId,
+          installmentNumber: editingExpense?.installmentNumber,
+          installmentTotal: editingExpense?.installmentTotal,
+          attachmentMeta,
         },
-        editingIncome?.id,
-        { createMonthlyRecurring: !editingIncome && repeatMonthlyIncome }
+        editingExpense?.id,
+        pendingBlob,
+        effectiveInstallments
       );
       onClose();
-      return;
+    } finally {
+      setIsSubmitting(false);
     }
-
-    if (
-      editingExpense?.attachmentMeta?.id &&
-      editingExpense.attachmentMeta.id !== attachmentMeta?.id
-    ) {
-      void deleteAttachmentBlob(editingExpense.attachmentMeta.id);
-    }
-
-    const cleanDesc =
-      description.trim() ||
-      CATEGORIES.find((c) => c.key === category)?.shortLabel ||
-      'Gasto';
-
-    const effectiveEstimated = status === 'pendente' && isEstimated;
-
-    const effectiveInstallments: InstallmentPlanInput | undefined =
-      !editingExpense && paymentMethod === 'Crédito' && installmentCount > 1
-        ? { count: installmentCount, amountMode: installmentMode }
-        : undefined;
-
-    await onSaveExpense(
-      {
-        amount,
-        status,
-        isEstimated: effectiveEstimated,
-        estimatedAmount: effectiveEstimated
-          ? amount
-          : editingExpense?.estimatedAmount,
-        description: cleanDesc,
-        category,
-        paymentMethod,
-        date: date || getTodayISO(),
-        importHash: editingExpense?.importHash,
-        recurringId: editingExpense?.recurringId,
-        installmentGroupId: editingExpense?.installmentGroupId,
-        installmentNumber: editingExpense?.installmentNumber,
-        installmentTotal: editingExpense?.installmentTotal,
-        attachmentMeta,
-      },
-      editingExpense?.id,
-      pendingBlob,
-      effectiveInstallments
-    );
-    onClose();
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4"
-      onClick={onClose}
+    <BottomSheetModal
+      isOpen={isOpen}
+      onClose={handleRequestClose}
+      maxWidthClass="sm:max-w-md"
+      panelClassName="px-5 pb-5 pt-2 sm:p-6 max-h-[92vh] overflow-y-auto"
     >
-      <div
-        className="w-full sm:max-w-md bg-card rounded-t-3xl sm:rounded-3xl shadow-2xl border border-line p-5 sm:p-6 max-h-[92vh] overflow-y-auto"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h2 className="text-lg font-extrabold text-ink">
-              {editingExpense
-                ? 'Editar gasto'
-                : editingIncome
-                  ? 'Editar entrada'
-                  : 'Novo lançamento'}
-            </h2>
-            <p className="text-xs text-ink-muted">
-              {tabMode === 'income'
-                ? 'Anote salário, freela ou Pix recebido neste mês'
-                : 'Anote em segundos com foco total no valor'}
-            </p>
-          </div>
+      <div className="flex items-center justify-between mb-4">
+        <div>
+          <h2 className="text-lg font-extrabold text-ink tracking-tight">
+            {editingExpense
+              ? 'Editar gasto'
+              : editingIncome
+                ? 'Editar entrada'
+                : 'Novo lançamento'}
+          </h2>
+          <p className="text-xs text-ink-muted">
+            {tabMode === 'income'
+              ? 'Anote salário, freela ou Pix recebido neste mês'
+              : 'Anote em segundos com foco total no valor'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleRequestClose}
+          className="p-2 rounded-full bg-subtle text-ink-muted hover:text-ink transition"
+          aria-label="Fechar"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      {showDiscardConfirm && (
+        <UnsavedChangesBanner
+          onKeepEditing={() => setShowDiscardConfirm(false)}
+          onDiscard={() => {
+            setShowDiscardConfirm(false);
+            onClose();
+          }}
+        />
+      )}
+
+      {/* Segmented Control com pílula deslizante: Gasto vs Entrada */}
+      {!isEditing && (
+        <div
+          className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-subtle border border-line mb-4"
+          role="tablist"
+          aria-label="Tipo de lançamento"
+        >
           <button
             type="button"
-            onClick={onClose}
-            className="p-2 rounded-full bg-subtle text-ink-muted hover:text-ink transition"
-            aria-label="Fechar"
+            role="tab"
+            aria-selected={tabMode === 'expense'}
+            onClick={() => {
+              playTap();
+              setTabMode('expense');
+              setError('');
+            }}
+            className={`relative flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition ${
+              tabMode === 'expense'
+                ? 'text-accent-fg'
+                : 'text-ink-secondary hover:text-ink'
+            }`}
           >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Segmented Control no modo Criação: Gasto vs Entrada */}
-        {!isEditing && (
-          <div
-            className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-subtle border border-line mb-4"
-            role="tablist"
-            aria-label="Tipo de lançamento"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tabMode === 'expense'}
-              onClick={() => {
-                setTabMode('expense');
-                setError('');
-              }}
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition ${
-                tabMode === 'expense'
-                  ? 'bg-accent text-accent-fg shadow-sm'
-                  : 'text-ink-secondary hover:text-ink'
-              }`}
-            >
+            {tabMode === 'expense' && (
+              <motion.span
+                layoutId="tx-modal-tab-pill"
+                transition={reducedMotion ? { duration: 0 } : SPRING_SNAPPY}
+                className="absolute inset-0 rounded-xl bg-accent shadow-sm"
+              />
+            )}
+            <span className="relative z-10 inline-flex items-center gap-2">
               <ArrowDownCircle className="w-4 h-4" />
               Gasto
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tabMode === 'income'}
-              onClick={() => {
-                setTabMode('income');
-                setError('');
-              }}
-              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition ${
-                tabMode === 'income'
-                  ? 'bg-emerald-600 text-white shadow-sm'
-                  : 'text-ink-secondary hover:text-ink'
-              }`}
-            >
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tabMode === 'income'}
+            onClick={() => {
+              playTap();
+              setTabMode('income');
+              setError('');
+            }}
+            className={`relative flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition ${
+              tabMode === 'income'
+                ? 'text-white'
+                : 'text-ink-secondary hover:text-ink'
+            }`}
+          >
+            {tabMode === 'income' && (
+              <motion.span
+                layoutId="tx-modal-tab-pill"
+                transition={reducedMotion ? { duration: 0 } : SPRING_SNAPPY}
+                className="absolute inset-0 rounded-xl bg-emerald-600 shadow-sm"
+              />
+            )}
+            <span className="relative z-10 inline-flex items-center gap-2">
               <ArrowUpCircle className="w-4 h-4" />
               Entrada
-            </button>
-          </div>
-        )}
+            </span>
+          </button>
+        </div>
+      )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {tabMode === 'expense' ? (
@@ -430,10 +516,14 @@ export function ExpenseModal({
                         description.toLowerCase() === preset.label.toLowerCase() &&
                         category === preset.category;
                       return (
-                        <button
+                        <motion.button
                           key={preset.label}
                           type="button"
-                          onClick={() => handleApplyQuickPreset(preset)}
+                          whileTap={tapScale}
+                          onClick={() => {
+                            playTap();
+                            handleApplyQuickPreset(preset);
+                          }}
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border transition ${
                             isSelected
                               ? 'border-accent bg-accent-soft text-accent-soft-ink'
@@ -441,8 +531,8 @@ export function ExpenseModal({
                           }`}
                         >
                           <CategoryIcon category={preset.category} className="w-3.5 h-3.5" />
-                          <span className="truncate max-w-[130px]">{preset.label}</span>
-                        </button>
+                          <span className="truncate max-w-[175px]">{preset.label}</span>
+                        </motion.button>
                       );
                     })}
                   </div>
@@ -457,7 +547,10 @@ export function ExpenseModal({
               >
                 <button
                   type="button"
-                  onClick={() => setStatus('pago')}
+                  onClick={() => {
+                    playTap();
+                    setStatus('pago');
+                  }}
                   className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${
                     status === 'pago'
                       ? 'bg-accent text-accent-fg shadow-sm'
@@ -469,7 +562,10 @@ export function ExpenseModal({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setStatus('pendente')}
+                  onClick={() => {
+                    playTap();
+                    setStatus('pendente');
+                  }}
                   className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold transition ${
                     status === 'pendente'
                       ? 'bg-amber-500 text-slate-950 shadow-sm'
@@ -554,10 +650,14 @@ export function ExpenseModal({
                   {CATEGORIES.map((cat) => {
                     const selected = category === cat.key;
                     return (
-                      <button
+                      <motion.button
                         key={cat.key}
                         type="button"
-                        onClick={() => setCategory(cat.key)}
+                        whileTap={tapScale}
+                        onClick={() => {
+                          playTap();
+                          setCategory(cat.key);
+                        }}
                         className={`flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border-2 text-center transition ${
                           selected
                             ? 'border-accent bg-accent-soft text-accent-soft-ink'
@@ -566,7 +666,7 @@ export function ExpenseModal({
                       >
                         <CategoryIcon category={cat.key} className="w-5 h-5" />
                         <span className="text-xs font-bold leading-tight">{cat.shortLabel}</span>
-                      </button>
+                      </motion.button>
                     );
                   })}
                 </div>
@@ -581,10 +681,14 @@ export function ExpenseModal({
                   {PAYMENT_METHODS.map((method) => {
                     const selected = paymentMethod === method;
                     return (
-                      <button
+                      <motion.button
                         key={method}
                         type="button"
-                        onClick={() => setPaymentMethod(method)}
+                        whileTap={tapScale}
+                        onClick={() => {
+                          playTap();
+                          setPaymentMethod(method);
+                        }}
                         className={`flex items-center justify-center gap-1.5 py-2.5 px-2.5 rounded-2xl border-2 text-xs font-bold transition ${
                           selected
                             ? 'border-accent bg-accent-soft text-accent-soft-ink'
@@ -593,7 +697,7 @@ export function ExpenseModal({
                       >
                         <PaymentIcon method={method} className="w-4 h-4 shrink-0" />
                         <span className="truncate">{method}</span>
-                      </button>
+                      </motion.button>
                     );
                   })}
                 </div>
@@ -796,15 +900,21 @@ export function ExpenseModal({
 
               <button
                 type="submit"
-                disabled={isCompressing}
+                disabled={isCompressing || isSubmitting}
                 className="w-full flex items-center justify-center gap-2 bg-accent hover:bg-accent-hover active:scale-[0.99] text-accent-fg font-bold text-base py-3.5 rounded-2xl shadow-md transition disabled:opacity-50"
               >
-                <Check className="w-5 h-5" />
-                {editingExpense
-                  ? 'Salvar alterações'
-                  : status === 'pendente'
-                    ? 'Salvar conta a pagar'
-                    : 'Salvar gasto'}
+                {isSubmitting ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <Check className="w-5 h-5" />
+                )}
+                {isSubmitting
+                  ? 'Salvando...'
+                  : editingExpense
+                    ? 'Salvar alterações'
+                    : status === 'pendente'
+                      ? 'Salvar conta a pagar'
+                      : 'Salvar gasto'}
               </button>
             </>
           ) : (
@@ -985,19 +1095,25 @@ export function ExpenseModal({
 
               <button
                 type="submit"
-                className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-base py-3.5 rounded-2xl shadow-md transition"
+                disabled={isSubmitting}
+                className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-base py-3.5 rounded-2xl shadow-md transition disabled:opacity-50"
               >
-                <Check className="w-5 h-5" />
-                {editingIncome
-                  ? 'Salvar alterações'
-                  : incomeStatus === 'previsto'
-                    ? 'Salvar entrada prevista'
-                    : 'Salvar entrada'}
+                {isSubmitting ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <Check className="w-5 h-5" />
+                )}
+                {isSubmitting
+                  ? 'Salvando...'
+                  : editingIncome
+                    ? 'Salvar alterações'
+                    : incomeStatus === 'previsto'
+                      ? 'Salvar entrada prevista'
+                      : 'Salvar entrada'}
               </button>
             </>
           )}
         </form>
-      </div>
-    </div>
+    </BottomSheetModal>
   );
 }

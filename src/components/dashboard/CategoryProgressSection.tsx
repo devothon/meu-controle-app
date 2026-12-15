@@ -2,6 +2,8 @@ import { CATEGORIES } from '../../data/initialData';
 import { CategoryKey, MonthPlan, TrafficStatus } from '../../types';
 import { formatCurrency, getTrafficStatus } from '../../utils/format';
 import { CategoryIcon } from '../CategoryIcon';
+import { AnimatedCurrency } from '../motion/AnimatedCurrency';
+import { GpuProgressBar } from '../motion/MotionCard';
 
 interface CategoryProgressSectionProps {
   spentByCategory: Record<CategoryKey, number>;
@@ -48,7 +50,7 @@ export function CategoryProgressSection({
   return (
     <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm space-y-4">
       <div>
-        <h2 className="text-base sm:text-lg font-extrabold text-ink">
+        <h2 className="text-base sm:text-lg font-extrabold text-ink tracking-tight">
           Quanto ainda posso gastar em cada parte
         </h2>
         <p className="text-xs sm:text-sm text-ink-muted">
@@ -72,14 +74,14 @@ export function CategoryProgressSection({
               key={cat.key}
               className="rounded-2xl border border-line-subtle bg-elevated p-4 space-y-2.5 transition"
             >
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
                     <CategoryIcon category={cat.key} className="w-5 h-5" />
                   </div>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="text-sm sm:text-base font-bold text-ink truncate">
+                      <p className="text-sm sm:text-base font-bold text-ink">
                         {cat.label}
                       </p>
                       {configuredPct !== null && (
@@ -88,9 +90,9 @@ export function CategoryProgressSection({
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-ink-muted">
+                    <p className="text-xs text-ink-muted tabular-nums">
                       <strong className="text-ink-secondary">
-                        {formatCurrency(spent, privacyMode)}
+                        <AnimatedCurrency value={spent} privacyMode={privacyMode} />
                       </strong>{' '}
                       de {formatCurrency(limit, privacyMode)}
                     </p>
@@ -98,7 +100,7 @@ export function CategoryProgressSection({
                 </div>
 
                 <span
-                  className={`text-xs font-bold px-2.5 py-1 rounded-full border shrink-0 ${sem.badge}`}
+                  className={`text-xs font-bold px-2.5 py-1 rounded-full border shrink-0 tabular-nums ${sem.badge}`}
                 >
                   {remaining >= 0
                     ? `Faltam ${formatCurrency(remaining, privacyMode)}`
@@ -106,14 +108,13 @@ export function CategoryProgressSection({
                 </span>
               </div>
 
-              <div className="w-full h-3 bg-subtle rounded-full overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-500 ${sem.bar}`}
-                  style={{ width: `${barWidth}%` }}
-                />
-              </div>
+              <GpuProgressBar
+                percentage={barWidth}
+                heightClassName="h-3"
+                barClassName={sem.bar}
+              />
 
-              <div className="flex justify-between text-[11px] font-semibold text-ink-muted">
+              <div className="flex justify-between text-[11px] font-semibold text-ink-muted tabular-nums">
                 <span>
                   {status === 'green' && 'Tranquilo, dentro do planejado'}
                   {status === 'yellow' && 'Atenção: perto do limite mensal'}

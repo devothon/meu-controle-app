@@ -1,3 +1,4 @@
+import { motion } from 'framer-motion';
 import { Calculator, PiggyBank, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import {
@@ -19,6 +20,11 @@ import {
   ProjectionHorizon,
   projectInvestmentsHorizon,
 } from '../../utils/investmentMath';
+import { playTap } from '../../utils/soundEngine';
+import { InfoTip } from '../InfoTip';
+import { AnimatedCurrency } from '../motion/AnimatedCurrency';
+import { ChartReveal } from '../motion/ChartReveal';
+import { SPRING_SNAPPY, useAppMotion } from '../motion/useAppMotion';
 import { formatRatePercent } from './RatesHeaderBar';
 
 interface InvestmentsOverviewTabProps {
@@ -36,6 +42,7 @@ export function InvestmentsOverviewTab({
   privacyMode,
   onOpenNewModal,
 }: InvestmentsOverviewTabProps) {
+  const { reducedMotion } = useAppMotion();
   const [horizon, setHorizon] = useState<ProjectionHorizon>('1y');
   const todayIso = getTodayISO();
 
@@ -73,14 +80,24 @@ export function InvestmentsOverviewTab({
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setHorizon(key)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
+                  onClick={() => {
+                    playTap();
+                    setHorizon(key);
+                  }}
+                  className={`relative px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
                     active
-                      ? 'bg-accent text-accent-fg shadow-sm'
+                      ? 'text-accent-fg'
                       : 'text-ink-secondary hover:text-ink'
                   }`}
                 >
-                  {PROJECTION_HORIZONS[key].label}
+                  {active && (
+                    <motion.span
+                      layoutId="investments-horizon-pill"
+                      transition={reducedMotion ? { duration: 0 } : SPRING_SNAPPY}
+                      className="absolute inset-0 rounded-xl bg-accent shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10">{PROJECTION_HORIZONS[key].label}</span>
                 </button>
               );
             })}
@@ -92,11 +109,21 @@ export function InvestmentsOverviewTab({
             <span className="text-xs font-semibold text-ink-muted block">
               Rendimento bruto em {PROJECTION_HORIZONS[horizon].label}
             </span>
-            <p className="text-lg font-extrabold text-ink mt-1">
-              +{formatCurrency(projection.projectedGrossYield, privacyMode)}
+            <p className="text-lg font-extrabold text-ink mt-1 tabular-nums">
+              <AnimatedCurrency
+                value={projection.projectedGrossYield}
+                privacyMode={privacyMode}
+                prefix="+"
+              />
             </p>
-            <span className="text-[11px] text-ink-muted">
-              IR estimado: -{formatCurrency(projection.projectedIrTax, privacyMode)}
+            <span className="inline-flex items-center gap-1 text-[11px] text-ink-muted mt-0.5 tabular-nums">
+              <span>
+                IR estimado: -{formatCurrency(projection.projectedIrTax, privacyMode)}
+              </span>
+              <InfoTip
+                title="Imposto de Renda nos investimentos"
+                text="O imposto (IR) incide só sobre o lucro, nunca sobre o valor que você guardou — e quanto mais tempo fica aplicado, menor a alíquota."
+              />
             </span>
           </div>
 
@@ -104,8 +131,12 @@ export function InvestmentsOverviewTab({
             <span className="text-xs font-semibold text-ink-muted block">
               Ganho líquido no bolso
             </span>
-            <p className="text-lg font-extrabold text-emerald-500 mt-1">
-              +{formatCurrency(projection.projectedNetYield, privacyMode)}
+            <p className="text-lg font-extrabold text-emerald-500 mt-1 tabular-nums">
+              <AnimatedCurrency
+                value={projection.projectedNetYield}
+                privacyMode={privacyMode}
+                prefix="+"
+              />
             </p>
             <span className="text-[11px] text-ink-muted">Livre de Imposto de Renda</span>
           </div>
@@ -114,8 +145,11 @@ export function InvestmentsOverviewTab({
             <span className="text-xs font-bold text-accent-soft-ink block">
               Saldo líquido estimado ao final
             </span>
-            <p className="text-xl font-extrabold text-ink mt-1">
-              {formatCurrency(projection.projectedFutureNetBalance, privacyMode)}
+            <p className="text-xl font-extrabold text-ink mt-1 tabular-nums">
+              <AnimatedCurrency
+                value={projection.projectedFutureNetBalance}
+                privacyMode={privacyMode}
+              />
             </p>
             <span className="text-[11px] text-ink-muted">
               Sem contar novos depósitos futuros
@@ -150,24 +184,25 @@ export function InvestmentsOverviewTab({
               <PiggyBank className="w-6 h-6" />
             </div>
             <p className="text-sm font-bold text-ink">Nenhum aporte cadastrado ainda</p>
-            <p className="text-xs text-ink-muted mt-1 mb-4">
-              Adicione um investimento para enxergar sua curva de crescimento.
+            <p className="text-xs text-ink-muted mt-1 mb-4 max-w-xs">
+              O aplicativo calcula o rendimento do CDI automaticamente assim que você registrar um valor guardado.
             </p>
             <button
               type="button"
               onClick={onOpenNewModal}
               className="text-xs font-bold bg-accent text-accent-fg hover:bg-accent-hover px-4 py-2.5 rounded-xl transition"
             >
-              + Novo Investimento
+              Registrar primeiro aporte
             </button>
           </div>
         ) : (
           <>
-            <div className="h-[250px] w-full">
+            <ChartReveal minHeight={250}>
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart
+                  key={horizon}
                   data={growthCurveData}
-                  margin={{ top: 10, right: 12, left: -8, bottom: 0 }}
+                  margin={{ top: 10, right: 18, left: -8, bottom: 0 }}
                 >
                   <defs>
                     <linearGradient id="overviewGrowthGrad" x1="0" y1="0" x2="0" y2="1">
@@ -200,28 +235,28 @@ export function InvestmentsOverviewTab({
                       if (!active || !payload?.length) return null;
                       const pt = payload[0].payload as GrowthCurvePoint;
                       return (
-                        <div className="bg-card border border-line rounded-2xl p-3.5 shadow-lg text-xs space-y-1.5 min-w-[215px]">
+                        <div className="glass-tooltip rounded-2xl p-3.5 text-xs space-y-1.5 min-w-[215px]">
                           <p className="font-extrabold text-sm text-ink">
                             {pt.label === 'Hoje' ? 'Saldo hoje' : `Em ${pt.label}`}
                           </p>
-                          <div className="flex justify-between gap-4 text-ink-secondary">
+                          <div className="flex justify-between gap-4 text-ink-secondary tabular-nums">
                             <span>Seus aportes:</span>
                             <strong className="text-ink">
                               {formatCurrency(pt.comRendimento, privacyMode)}
                             </strong>
                           </div>
-                          <div className="flex justify-between gap-4 text-ink-secondary">
+                          <div className="flex justify-between gap-4 text-ink-secondary tabular-nums">
                             <span>Na Poupança:</span>
                             <strong className="text-ink-secondary">
                               {formatCurrency(pt.naPoupanca, privacyMode)}
                             </strong>
                           </div>
-                          <div className="flex justify-between gap-4 text-ink-muted">
+                          <div className="flex justify-between gap-4 text-ink-muted tabular-nums">
                             <span>Parado na conta:</span>
                             <span>{formatCurrency(pt.semJuros, privacyMode)}</span>
                           </div>
                           {pt.ganhoLiquido > 0 && (
-                            <div className="pt-1 border-t border-line-subtle font-bold text-emerald-500">
+                            <div className="pt-1 border-t border-line-subtle font-bold text-emerald-500 tabular-nums">
                               +{formatCurrency(pt.ganhoLiquido, privacyMode)} de ganho líquido
                             </div>
                           )}
@@ -236,6 +271,10 @@ export function InvestmentsOverviewTab({
                     strokeWidth={1.5}
                     strokeDasharray="5 5"
                     fill="none"
+                    isAnimationActive={!reducedMotion}
+                    animationBegin={60}
+                    animationDuration={650}
+                    animationEasing="ease-out"
                   />
                   <Area
                     type="monotone"
@@ -244,6 +283,10 @@ export function InvestmentsOverviewTab({
                     strokeWidth={2}
                     strokeDasharray="3 3"
                     fill="none"
+                    isAnimationActive={!reducedMotion}
+                    animationBegin={60}
+                    animationDuration={650}
+                    animationEasing="ease-out"
                   />
                   <Area
                     type="monotone"
@@ -252,10 +295,14 @@ export function InvestmentsOverviewTab({
                     strokeWidth={3}
                     fillOpacity={1}
                     fill="url(#overviewGrowthGrad)"
+                    isAnimationActive={!reducedMotion}
+                    animationBegin={60}
+                    animationDuration={650}
+                    animationEasing="ease-out"
                   />
                 </AreaChart>
               </ResponsiveContainer>
-            </div>
+            </ChartReveal>
 
             <div className="flex flex-wrap items-center justify-center gap-5 pt-3 border-t border-line-subtle text-xs font-bold text-ink-secondary">
               <span className="inline-flex items-center gap-2">

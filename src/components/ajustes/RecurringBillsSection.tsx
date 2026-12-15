@@ -3,6 +3,7 @@ import {
   ArrowUpCircle,
   CalendarClock,
   Check,
+  Loader2,
   Pencil,
   Plus,
   Power,
@@ -24,6 +25,7 @@ import { INCOME_TAGS, normalizeIncomeTag } from '../../utils/budgetMath';
 import { formatCurrency } from '../../utils/format';
 import { CategoryIcon, PaymentIcon } from '../CategoryIcon';
 import { CurrencyInput } from '../CurrencyInput';
+import { InfoTip } from '../InfoTip';
 
 interface RecurringBillsSectionProps {
   recurringExpenses: RecurringExpense[];
@@ -56,6 +58,7 @@ export function RecurringBillsSection({
   const [keywordsInput, setKeywordsInput] = useState('');
   const [incomeTag, setIncomeTag] = useState<IncomeTag>('Salário');
   const [error, setError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const { monthlyIncomes, monthlyBills } = useMemo(() => {
     const incomes: RecurringExpense[] = [];
@@ -105,10 +108,13 @@ export function RecurringBillsSection({
     setShowForm(false);
     setEditingItem(null);
     setError('');
+    setIsSubmitting(false);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
     if (!description.trim()) {
       setError(
         kind === 'income'
@@ -128,43 +134,48 @@ export function RecurringBillsSection({
       return;
     }
 
-    const dayNum = Math.min(31, Math.max(1, parseInt(dayOfMonth, 10) || 10));
-    const parsedKeywords = keywordsInput
-      .split(',')
-      .map((s) => s.trim().toUpperCase())
-      .filter((s) => s.length >= 2);
+    setIsSubmitting(true);
+    try {
+      const dayNum = Math.min(31, Math.max(1, parseInt(dayOfMonth, 10) || 10));
+      const parsedKeywords = keywordsInput
+        .split(',')
+        .map((s) => s.trim().toUpperCase())
+        .filter((s) => s.length >= 2);
 
-    const payload: NewRecurringInput = {
-      description: description.trim(),
-      amount,
-      dayOfMonth: dayNum,
-      category: kind === 'income' ? 'fixas' : category,
-      paymentMethod: kind === 'income' ? 'Pix' : paymentMethod,
-      active: editingItem ? editingItem.active : true,
-      kind,
-      isVariableAmount: kind === 'expense' ? isVariableAmount : false,
-      matchKeywords: parsedKeywords,
-      incomeTag: kind === 'income' ? incomeTag : undefined,
-    };
+      const payload: NewRecurringInput = {
+        description: description.trim(),
+        amount,
+        dayOfMonth: dayNum,
+        category: kind === 'income' ? 'fixas' : category,
+        paymentMethod: kind === 'income' ? 'Pix' : paymentMethod,
+        active: editingItem ? editingItem.active : true,
+        kind,
+        isVariableAmount: kind === 'expense' ? isVariableAmount : false,
+        matchKeywords: parsedKeywords,
+        incomeTag: kind === 'income' ? incomeTag : undefined,
+      };
 
-    if (editingItem) {
-      onUpdateRecurring({
-        ...editingItem,
-        ...payload,
-      });
-      onNotify(`"${payload.description}" atualizado!`);
-    } else {
-      onAddRecurring(payload);
-      onNotify(
-        kind === 'income'
-          ? 'Entrada mensal cadastrada!'
-          : isVariableAmount
-            ? 'Conta variável cadastrada com estimativa mensal!'
-            : 'Conta fixa mensal cadastrada!'
-      );
+      if (editingItem) {
+        onUpdateRecurring({
+          ...editingItem,
+          ...payload,
+        });
+        onNotify(`"${payload.description}" atualizado!`);
+      } else {
+        onAddRecurring(payload);
+        onNotify(
+          kind === 'income'
+            ? 'Entrada mensal cadastrada!'
+            : isVariableAmount
+              ? 'Conta variável cadastrada com estimativa mensal!'
+              : 'Conta fixa mensal cadastrada!'
+        );
+      }
+
+      closeForm();
+    } finally {
+      setIsSubmitting(false);
     }
-
-    closeForm();
   };
 
   return (
@@ -264,39 +275,50 @@ export function RecurringBillsSection({
           )}
 
           {kind === 'expense' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setIsVariableAmount(false)}
-                className={`p-3 rounded-xl border-2 text-left transition ${
-                  !isVariableAmount
-                    ? 'border-accent bg-accent-soft/60 text-ink'
-                    : 'border-line bg-card text-ink-secondary hover:bg-subtle'
-                }`}
-              >
-                <span className="block text-xs font-extrabold">Valor sempre igual</span>
-                <span className="block text-[11px] text-ink-muted mt-0.5">
-                  Ex: Spotify, Internet, Faculdade, Aluguel
+            <div className="space-y-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-bold text-ink-secondary">
+                  Tipo de valor da conta
                 </span>
-              </button>
+                <InfoTip
+                  title="Como funcionam contas variáveis?"
+                  text="Esse valor aproximado já fica reservado para proteger seu saldo. Quando a conta chegar, é só tocar em Pagar e digitar o valor exato — o app ajusta a média sozinho."
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsVariableAmount(false)}
+                  className={`p-3 rounded-xl border-2 text-left transition ${
+                    !isVariableAmount
+                      ? 'border-accent bg-accent-soft/60 text-ink'
+                      : 'border-line bg-card text-ink-secondary hover:bg-subtle'
+                  }`}
+                >
+                  <span className="block text-xs font-extrabold">Valor sempre igual</span>
+                  <span className="block text-[11px] text-ink-muted mt-0.5">
+                    Ex: Spotify, Internet, Faculdade, Aluguel
+                  </span>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => setIsVariableAmount(true)}
-                className={`p-3 rounded-xl border-2 text-left transition ${
-                  isVariableAmount
-                    ? 'border-accent bg-accent-soft/60 text-ink'
-                    : 'border-line bg-card text-ink-secondary hover:bg-subtle'
-                }`}
-              >
-                <span className="flex items-center gap-1 text-xs font-extrabold">
-                  <Sparkles className="w-3.5 h-3.5 text-accent-soft-ink" />
-                  Valor muda todo mês
-                </span>
-                <span className="block text-[11px] text-ink-muted mt-0.5">
-                  Ex: Luz, Água, Gás (entra estimado e ajusta a média)
-                </span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setIsVariableAmount(true)}
+                  className={`p-3 rounded-xl border-2 text-left transition ${
+                    isVariableAmount
+                      ? 'border-accent bg-accent-soft/60 text-ink'
+                      : 'border-line bg-card text-ink-secondary hover:bg-subtle'
+                  }`}
+                >
+                  <span className="flex items-center gap-1 text-xs font-extrabold">
+                    <Sparkles className="w-3.5 h-3.5 text-accent-soft-ink" />
+                    Valor muda todo mês
+                  </span>
+                  <span className="block text-[11px] text-ink-muted mt-0.5">
+                    Ex: Luz, Água, Gás (entra estimado e ajusta a média)
+                  </span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -452,20 +474,27 @@ export function RecurringBillsSection({
 
           <button
             type="submit"
-            className={`w-full flex items-center justify-center gap-2 text-sm font-bold py-2.5 rounded-xl transition ${
+            disabled={isSubmitting}
+            className={`w-full flex items-center justify-center gap-2 text-sm font-bold py-2.5 rounded-xl transition disabled:opacity-50 ${
               kind === 'income'
                 ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                 : 'bg-accent hover:bg-accent-hover text-accent-fg'
             }`}
           >
-            <Check className="w-4 h-4" />
-            {editingItem
-              ? 'Salvar alterações'
-              : kind === 'income'
-                ? 'Salvar entrada mensal'
-                : isVariableAmount
-                  ? 'Salvar conta variável mensal'
-                  : 'Salvar conta fixa mensal'}
+            {isSubmitting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Check className="w-4 h-4" />
+            )}
+            {isSubmitting
+              ? 'Salvando...'
+              : editingItem
+                ? 'Salvar alterações'
+                : kind === 'income'
+                  ? 'Salvar entrada mensal'
+                  : isVariableAmount
+                    ? 'Salvar conta variável mensal'
+                    : 'Salvar conta fixa mensal'}
           </button>
         </form>
       )}
@@ -487,16 +516,18 @@ export function RecurringBillsSection({
             {monthlyIncomes.map((rec) => (
               <div
                 key={rec.id}
-                className={`py-3 flex items-center justify-between gap-3 ${
+                className={`py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 ${
                   rec.active ? '' : 'opacity-50'
                 }`}
               >
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
                   <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
                     <ArrowUpCircle className="w-4 h-4" />
                   </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-ink truncate">{rec.description}</p>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-ink leading-snug break-words">
+                      {rec.description}
+                    </p>
                     <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-muted mt-0.5">
                       <span>Todo dia {rec.dayOfMonth}</span>
                       <span>•</span>
@@ -507,8 +538,8 @@ export function RecurringBillsSection({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
-                  <span className="text-sm font-extrabold text-emerald-500 mr-1">
+                <div className="flex items-center justify-between sm:justify-end gap-1 pl-12 sm:pl-0 shrink-0">
+                  <span className="text-sm font-extrabold text-emerald-500 mr-1 tabular-nums">
                     +{formatCurrency(rec.amount, privacyMode)}
                   </span>
                   <button
@@ -570,21 +601,29 @@ export function RecurringBillsSection({
               return (
                 <div
                   key={rec.id}
-                  className={`py-3 flex items-center justify-between gap-3 ${
+                  className={`py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-3 ${
                     rec.active ? '' : 'opacity-50'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
                     <div className="w-9 h-9 rounded-xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
                       <CategoryIcon category={rec.category} className="w-4 h-4" />
                     </div>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="text-sm font-bold text-ink truncate">{rec.description}</p>
+                        <p className="text-sm font-bold text-ink leading-snug break-words">
+                          {rec.description}
+                        </p>
                         {isVar && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-accent-soft text-accent-soft-ink border border-line px-2 py-0.5 rounded-full">
-                            <Sparkles className="w-2.5 h-2.5" />
-                            Variável (média)
+                          <span className="inline-flex items-center gap-1">
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold bg-accent-soft text-accent-soft-ink border border-line px-2 py-0.5 rounded-full">
+                              <Sparkles className="w-2.5 h-2.5" />
+                              Variável (média)
+                            </span>
+                            <InfoTip
+                              title="Conta com valor aproximado"
+                              text="Esse valor aproximado já fica reservado para proteger seu saldo. Quando a conta chegar, é só tocar em Pagar e digitar o valor exato — o app ajusta a média sozinho."
+                            />
                           </span>
                         )}
                       </div>
@@ -600,7 +639,7 @@ export function RecurringBillsSection({
                         {rec.matchKeywords && rec.matchKeywords.length > 0 && (
                           <>
                             <span>•</span>
-                            <span className="text-[11px] text-accent-soft-ink font-semibold truncate max-w-[160px]">
+                            <span className="text-[11px] text-accent-soft-ink font-semibold break-words">
                               Extrato: {rec.matchKeywords.join(', ')}
                             </span>
                           </>
@@ -609,8 +648,8 @@ export function RecurringBillsSection({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-1 shrink-0">
-                    <span className="text-sm font-extrabold text-ink mr-1">
+                  <div className="flex items-center justify-between sm:justify-end gap-1 pl-12 sm:pl-0 shrink-0">
+                    <span className="text-sm font-extrabold text-ink mr-1 tabular-nums">
                       {isVar ? '~' : ''}
                       {formatCurrency(rec.amount, privacyMode)}
                     </span>

@@ -27,6 +27,37 @@ interface ImportReviewRowProps {
   onIgnoreAlways: (item: ParsedStatementItem) => void;
 }
 
+function formatHumanIgnoreReason(reason?: string): string {
+  if (!reason) {
+    return 'Ignorado: movimentação interna — não conta como gasto';
+  }
+  const lower = reason.toLowerCase();
+  if (lower.includes('regra ignorada') || lower.includes('ignorado sempre')) {
+    return 'Ignorado por regra sua';
+  }
+  if (
+    lower.includes('aplicação') ||
+    lower.includes('resgate') ||
+    lower.includes('investimento') ||
+    lower.includes('rendimento')
+  ) {
+    return 'Ignorado: aplicação/resgate interno — não conta como gasto';
+  }
+  if (lower.includes('saldo')) {
+    return 'Ignorado: linha de saldo do banco — não é um gasto';
+  }
+  if (lower.includes('transferência')) {
+    return 'Ignorado: transferência entre contas próprias — não conta como gasto';
+  }
+  if (lower.includes('estorno')) {
+    return 'Ignorado: estorno ou devolução — não conta como gasto';
+  }
+  if (lower.includes('depósito') || lower.includes('iof')) {
+    return 'Ignorado: depósito ou ajuste bancário — não conta como gasto';
+  }
+  return 'Ignorado: movimentação interna — não conta como gasto';
+}
+
 function ConfidenceBadge({ confidence }: { confidence: ConfidenceLevel }) {
   if (confidence === 'low') {
     return (
@@ -103,8 +134,8 @@ export function ImportReviewRow({
               <ConfidenceBadge confidence={item.confidence} />
             )
           ) : (
-            <span className="text-[11px] font-semibold bg-subtle text-ink-muted px-2 py-0.5 rounded-full">
-              {item.ignoreReason || 'Movimentação ignorada'}
+            <span className="text-[11px] font-semibold bg-subtle text-ink-muted px-2.5 py-0.5 rounded-full">
+              {formatHumanIgnoreReason(item.ignoreReason)}
             </span>
           )}
         </div>
@@ -142,13 +173,13 @@ export function ImportReviewRow({
               <>
                 <Link2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
                 <span>
-                  Quita conta pendente: <strong>{matched.description}</strong> (
+                  Quita sua conta pendente: <strong>{matched.description}</strong> (
                   {matched.isEstimated ? '~' : ''}
                   {formatCurrency(matched.currentAmount, privacyMode)} →{' '}
                   <strong className="text-emerald-500">
                     {formatCurrency(item.amount, privacyMode)}
                   </strong>
-                  )
+                  ) — não cria gasto duplicado
                 </span>
               </>
             ) : (

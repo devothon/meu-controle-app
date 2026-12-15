@@ -1,3 +1,4 @@
+import { motion } from 'framer-motion';
 import {
   ArrowUpCircle,
   CalendarPlus,
@@ -6,14 +7,16 @@ import {
   FileUp,
   Paperclip,
   Pencil,
+  Plus,
   PlusCircle,
   Receipt,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { CATEGORIES, CATEGORY_MAP } from '../data/initialData';
 import { StatementImportBatchPayload } from '../hooks/useFinanceStore';
 import {
@@ -25,8 +28,12 @@ import {
   RecurringExpense,
 } from '../types';
 import { formatCurrency, formatDayHeader, getTodayISO } from '../utils/format';
+import { playTap } from '../utils/soundEngine';
 import { CategoryIcon, PaymentIcon } from './CategoryIcon';
+import { InfoTip } from './InfoTip';
 import { MonthSelector } from './MonthSelector';
+import { AnimatedCurrency } from './motion/AnimatedCurrency';
+import { SPRING_SNAPPY, useAppMotion } from './motion/useAppMotion';
 import { QuickSettleModal, QuickSettleTarget } from './QuickSettleModal';
 
 const AttachmentViewerModal = lazy(() => import('./AttachmentViewerModal'));
@@ -67,6 +74,9 @@ interface ExtratoViewProps {
   onOpenNewExpense: () => void;
   onOpenNewIncome: () => void;
   onImportStatementBatch: (payload: StatementImportBatchPayload) => void;
+  onNotify?: (msg: string) => void;
+  openImportSignal?: number;
+  externalFilterRequest?: { token: number; filter: TimelineFilter } | null;
 }
 
 export function ExtratoView({
@@ -94,14 +104,40 @@ export function ExtratoView({
   onOpenNewExpense,
   onOpenNewIncome,
   onImportStatementBatch,
+  onNotify,
+  openImportSignal = 0,
+  externalFilterRequest = null,
 }: ExtratoViewProps) {
+  const { reducedMotion, tapScale } = useAppMotion();
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<TimelineFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'with_receipt' | CategoryKey>('all');
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [viewingReceiptExpense, setViewingReceiptExpense] = useState<Expense | null>(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [hasOpenedImport, setHasOpenedImport] = useState(false);
   const [quickSettleTarget, setQuickSettleTarget] = useState<QuickSettleTarget | null>(null);
+
+  const openImportModal = () => {
+    playTap();
+    setHasOpenedImport(true);
+    setIsImportModalOpen(true);
+  };
+
+  useEffect(() => {
+    if (openImportSignal > 0) {
+      setHasOpenedImport(true);
+      setIsImportModalOpen(true);
+    }
+  }, [openImportSignal]);
+
+  useEffect(() => {
+    if (externalFilterRequest && externalFilterRequest.token > 0) {
+      setTypeFilter(externalFilterRequest.filter);
+      setCategoryFilter('all');
+      setSearch('');
+    }
+  }, [externalFilterRequest]);
 
   const todayIso = getTodayISO();
 
@@ -214,29 +250,56 @@ export function ExtratoView({
   const totalEntriesCount = expenses.length + monthExtraIncomes.length;
   const selectedYear = Number(selectedMonth.split('-')[0]) || new Date().getFullYear();
 
+  const activeFilterDescriptions = useMemo(() => {
+    const parts: string[] = [];
+    if (search.trim()) parts.push(`busca "${search.trim()}"`);
+    if (typeFilter === 'expenses') parts.push('filtro "Gastos"');
+    else if (typeFilter === 'incomes') parts.push('filtro "Entradas"');
+    else if (typeFilter === 'pending') parts.push('filtro "A pagar"');
+
+    if (categoryFilter === 'with_receipt') {
+      parts.push('filtro "Com comprovante"');
+    } else if (categoryFilter !== 'all') {
+      parts.push(`área "${CATEGORY_MAP[categoryFilter].shortLabel}"`);
+    }
+    return parts;
+  }, [search, typeFilter, categoryFilter]);
+
+  const handleClearFilters = () => {
+    setSearch('');
+    setTypeFilter('all');
+    setCategoryFilter('all');
+    onNotify?.('Filtros limpos');
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <MonthSelector selectedMonth={selectedMonth} onChangeMonth={onChangeMonth} />
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
+          <motion.button
             type="button"
-            onClick={onOpenNewIncome}
+            whileTap={tapScale}
+            onClick={() => {
+              playTap();
+              onOpenNewIncome();
+            }}
             className="inline-flex items-center gap-1.5 bg-card hover:bg-elevated border border-line text-emerald-500 text-xs sm:text-sm font-bold px-3.5 py-2.5 rounded-2xl shadow-sm transition"
           >
             <PlusCircle className="w-4 h-4" />
             + Entrada
-          </button>
+          </motion.button>
 
-          <button
+          <motion.button
             type="button"
-            onClick={() => setIsImportModalOpen(true)}
-            className="inline-flex items-center gap-2 bg-accent hover:bg-accent-hover active:scale-95 text-accent-fg text-xs sm:text-sm font-bold px-3.5 py-2.5 rounded-2xl shadow-sm transition"
+            whileTap={tapScale}
+            onClick={openImportModal}
+            className="inline-flex items-center gap-2 bg-accent hover:bg-accent-hover text-accent-fg text-xs sm:text-sm font-bold px-3.5 py-2.5 rounded-2xl shadow-sm transition"
           >
             <FileUp className="w-4 h-4" />
             Importar Extrato
-          </button>
+          </motion.button>
         </div>
       </div>
 
@@ -285,77 +348,91 @@ export function ExtratoView({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-ink-secondary bg-subtle rounded-xl px-3 py-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-ink-secondary bg-subtle rounded-xl px-3 py-2 tabular-nums">
             <span>
               {filteredEntries.length} {filteredEntries.length === 1 ? 'item' : 'itens'}
             </span>
             {filteredIncomeSum > 0 && (
               <span className="text-emerald-500 font-extrabold">
-                +{formatCurrency(filteredIncomeSum, privacyMode)}
+                <AnimatedCurrency value={filteredIncomeSum} privacyMode={privacyMode} prefix="+" />
               </span>
             )}
             {filteredExpenseSum > 0 && (
               <span className="text-ink font-extrabold">
-                -{formatCurrency(filteredExpenseSum, privacyMode)}
+                <AnimatedCurrency value={filteredExpenseSum} privacyMode={privacyMode} prefix="-" />
               </span>
             )}
           </div>
         </div>
 
-        {/* Filtros rápidos: Tudo | Gastos | Entradas | A pagar */}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setTypeFilter('all')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
-              typeFilter === 'all'
-                ? 'bg-ink text-page shadow-sm'
-                : 'bg-subtle text-ink-secondary hover:opacity-85'
-            }`}
-          >
-            Tudo ({totalEntriesCount})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTypeFilter('expenses')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
-              typeFilter === 'expenses'
-                ? 'bg-accent text-accent-fg shadow-sm'
-                : 'bg-subtle text-ink-secondary hover:opacity-85'
-            }`}
-          >
-            Gastos ({expenses.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setTypeFilter('incomes');
-              setCategoryFilter('all');
-            }}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
-              typeFilter === 'incomes'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'bg-subtle text-ink-secondary hover:opacity-85'
-            }`}
-          >
-            <ArrowUpCircle className="w-3.5 h-3.5" />
-            Entradas ({monthExtraIncomes.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTypeFilter('pending')}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
-              typeFilter === 'pending'
-                ? 'bg-amber-500 text-slate-950 shadow-sm'
-                : 'bg-subtle text-ink-secondary hover:opacity-85'
-            }`}
-          >
-            <Clock className="w-3.5 h-3.5" />
-            A pagar {pendingExpensesCount > 0 ? `(${pendingExpensesCount})` : ''}
-          </button>
+        {/* Filtros rápidos com pílula deslizante: Tudo | Gastos | Entradas | A pagar */}
+        <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-subtle/80 border border-line-subtle">
+          {(
+            [
+              { key: 'all', label: `Tudo (${totalEntriesCount})`, activeClass: 'bg-ink text-page' },
+              {
+                key: 'expenses',
+                label: `Gastos (${expenses.length})`,
+                activeClass: 'bg-accent text-accent-fg',
+              },
+              {
+                key: 'incomes',
+                label: `Entradas (${monthExtraIncomes.length})`,
+                activeClass: 'bg-emerald-600 text-white',
+                icon: ArrowUpCircle,
+              },
+              {
+                key: 'pending',
+                label: `A pagar${pendingExpensesCount > 0 ? ` (${pendingExpensesCount})` : ''}`,
+                activeClass: 'bg-amber-500 text-slate-950',
+                icon: Clock,
+              },
+            ] as Array<{
+              key: TimelineFilter;
+              label: string;
+              activeClass: string;
+              icon?: typeof Clock;
+            }>
+          ).map((tab) => {
+            const active = typeFilter === tab.key;
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => {
+                  playTap();
+                  setTypeFilter(tab.key);
+                  if (tab.key === 'incomes') {
+                    setCategoryFilter('all');
+                  }
+                }}
+                className={`relative inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold transition tabular-nums ${
+                  active
+                    ? tab.key === 'all'
+                      ? 'text-page'
+                      : tab.key === 'expenses'
+                        ? 'text-accent-fg'
+                        : tab.key === 'incomes'
+                          ? 'text-white'
+                          : 'text-slate-950'
+                    : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="extrato-type-pill"
+                    transition={reducedMotion ? { duration: 0 } : SPRING_SNAPPY}
+                    className={`absolute inset-0 rounded-xl shadow-sm ${tab.activeClass}`}
+                  />
+                )}
+                <span className="relative z-10 inline-flex items-center gap-1.5">
+                  {Icon && <Icon className="w-3.5 h-3.5" />}
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {/* Subfiltros de Área e Comprovante (para Gastos / Tudo) */}
@@ -363,7 +440,10 @@ export function ExtratoView({
           <div className="flex items-center gap-2 overflow-x-auto pb-0.5 pt-1 border-t border-line-subtle">
             <button
               type="button"
-              onClick={() => setCategoryFilter('all')}
+              onClick={() => {
+                playTap();
+                setCategoryFilter('all');
+              }}
               className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
                 categoryFilter === 'all'
                   ? 'bg-accent text-accent-fg shadow-sm'
@@ -377,7 +457,10 @@ export function ExtratoView({
               <button
                 key={cat.key}
                 type="button"
-                onClick={() => setCategoryFilter(cat.key)}
+                onClick={() => {
+                  playTap();
+                  setCategoryFilter(cat.key);
+                }}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
                   categoryFilter === cat.key
                     ? 'bg-accent text-accent-fg shadow-sm'
@@ -391,7 +474,10 @@ export function ExtratoView({
 
             <button
               type="button"
-              onClick={() => setCategoryFilter('with_receipt')}
+              onClick={() => {
+                playTap();
+                setCategoryFilter('with_receipt');
+              }}
               className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition ${
                 categoryFilter === 'with_receipt'
                   ? 'bg-accent text-accent-fg shadow-sm'
@@ -409,32 +495,54 @@ export function ExtratoView({
       {groupedByDate.length === 0 ? (
         <div className="bg-card rounded-3xl p-8 border border-line shadow-sm text-center">
           <div className="w-14 h-14 rounded-2xl bg-subtle text-ink-muted flex items-center justify-center mx-auto mb-3">
-            <Receipt className="w-7 h-7" />
+            {totalEntriesCount === 0 ? (
+              <Receipt className="w-7 h-7" />
+            ) : (
+              <Search className="w-7 h-7" />
+            )}
           </div>
-          <h3 className="text-base font-bold text-ink">Nenhum lançamento encontrado</h3>
-          <p className="text-sm text-ink-muted mt-1 mb-4">
+          <h3 className="text-base font-bold text-ink">
             {totalEntriesCount === 0
-              ? 'Anote suas entradas e gastos do mês ou importe o extrato do seu banco.'
-              : 'Nenhum item combinou com o filtro selecionado.'}
+              ? 'Nenhuma movimentação neste mês'
+              : 'Nenhum resultado para este filtro'}
+          </h3>
+          <p className="text-sm text-ink-muted mt-1 mb-5 max-w-md mx-auto">
+            {totalEntriesCount === 0
+              ? 'Anote um gasto ou entrada em segundos, ou traga tudo pronto importando o extrato do banco.'
+              : `Não encontramos lançamentos com ${
+                  activeFilterDescriptions.length > 0
+                    ? activeFilterDescriptions.join(' + ')
+                    : 'os filtros selecionados'
+                } neste mês.`}
           </p>
-          {totalEntriesCount === 0 && (
+          {totalEntriesCount === 0 ? (
             <div className="flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
                 onClick={onOpenNewExpense}
                 className="inline-flex items-center gap-2 bg-accent hover:bg-accent-hover text-accent-fg text-sm font-bold px-4 py-2.5 rounded-2xl shadow-sm transition"
               >
-                + Novo lançamento
+                <Plus className="w-4 h-4" />
+                Novo lançamento
               </button>
               <button
                 type="button"
-                onClick={() => setIsImportModalOpen(true)}
+                onClick={openImportModal}
                 className="inline-flex items-center gap-2 bg-subtle hover:opacity-90 text-ink text-sm font-bold px-4 py-2.5 rounded-2xl border border-line transition"
               >
                 <FileUp className="w-4 h-4" />
-                Importar extrato
+                Importar extrato do banco
               </button>
             </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="inline-flex items-center gap-2 bg-accent hover:bg-accent-hover text-accent-fg text-sm font-bold px-4 py-2.5 rounded-2xl shadow-sm transition"
+            >
+              <RotateCcw className="w-4 h-4" />
+              Limpar filtros
+            </button>
           )}
         </div>
       ) : (
@@ -444,7 +552,7 @@ export function ExtratoView({
               key={group.date}
               className="bg-card rounded-3xl border border-line shadow-sm overflow-hidden"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2.5 bg-elevated border-b border-line-subtle">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-2.5 bg-elevated border-b border-line-subtle tabular-nums">
                 <span className="text-xs font-bold text-ink-secondary">
                   {formatDayHeader(group.date, todayIso)}
                 </span>
@@ -552,7 +660,7 @@ export function ExtratoView({
                                 </button>
                               )}
 
-                              <span className="text-sm sm:text-base font-extrabold text-emerald-500 mr-1">
+                              <span className="text-sm sm:text-base font-extrabold text-emerald-500 mr-1 tabular-nums">
                                 +{formatCurrency(inc.amount, privacyMode)}
                               </span>
 
@@ -616,9 +724,15 @@ export function ExtratoView({
                               </span>
                             )}
                             {isEstimated && (
-                              <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-accent-soft text-accent-soft-ink border border-line px-2 py-0.5 rounded-full">
-                                <Sparkles className="w-3 h-3" />
-                                ~Estimado
+                              <span className="inline-flex items-center gap-1">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-accent-soft text-accent-soft-ink border border-line px-2 py-0.5 rounded-full">
+                                  <Sparkles className="w-3 h-3" />
+                                  ~Estimado
+                                </span>
+                                <InfoTip
+                                  title="Conta com valor aproximado"
+                                  text="Esse valor aproximado já fica reservado para proteger seu saldo. Quando a conta chegar, é só tocar em Pagar e digitar o valor exato — o app ajusta a média sozinho."
+                                />
                               </span>
                             )}
                           </div>
@@ -719,7 +833,7 @@ export function ExtratoView({
                               </button>
                             )}
 
-                            <span className="text-sm sm:text-base font-extrabold text-ink mr-1">
+                            <span className="text-sm sm:text-base font-extrabold text-ink mr-1 tabular-nums">
                               {isEstimated ? '~' : ''}
                               {formatCurrency(item.amount, privacyMode)}
                             </span>
@@ -772,7 +886,7 @@ export function ExtratoView({
         </Suspense>
       )}
 
-      {isImportModalOpen && (
+      {hasOpenedImport && (
         <Suspense fallback={null}>
           <ImportStatementModal
             isOpen={isImportModalOpen}

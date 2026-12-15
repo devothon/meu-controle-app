@@ -4,6 +4,8 @@ import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
 import { Investment } from '../../types';
 import { formatCurrency, formatDateBR } from '../../utils/format';
 import { formatYieldBadge, InvestmentYieldSummary } from '../../utils/investmentMath';
+import { ChartReveal } from '../motion/ChartReveal';
+import { useAppMotion } from '../motion/useAppMotion';
 
 export interface EnrichedInvestmentRow {
   inv: Investment;
@@ -36,7 +38,9 @@ export function InvestmentsListTab({
   onEdit,
   onDelete,
 }: InvestmentsListTabProps) {
+  const { reducedMotion } = useAppMotion();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [activeSliceIndex, setActiveSliceIndex] = useState<number | null>(null);
 
   const map = new Map<string, number>();
   for (const { inv, calc } of enrichedInvestments) {
@@ -70,25 +74,25 @@ export function InvestmentsListTab({
               <PiggyBank className="w-6 h-6" />
             </div>
             <p className="text-sm font-bold text-ink">Seu cofrinho ainda está vazio</p>
-            <p className="text-xs text-ink-muted mt-1 mb-4">
-              Comece guardando qualquer valor e acompanhe o rendimento!
+            <p className="text-xs text-ink-muted mt-1 mb-4 max-w-xs">
+              O aplicativo calcula o rendimento do CDI automaticamente conforme o tempo passa.
             </p>
             <button
               type="button"
               onClick={onOpenNewModal}
               className="text-xs font-bold bg-accent text-accent-fg hover:bg-accent-hover px-4 py-2.5 rounded-xl transition"
             >
-              + Guardar primeiro valor
+              Registrar primeiro aporte
             </button>
           </div>
         ) : (
           <>
-            <div className="relative h-[210px] w-full">
+            <ChartReveal minHeight={210}>
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                   Total líq.
                 </span>
-                <span className="text-base sm:text-lg font-extrabold text-ink">
+                <span className="text-base sm:text-lg font-extrabold text-ink tabular-nums">
                   {formatCurrency(netTotal, privacyMode)}
                 </span>
               </div>
@@ -101,14 +105,28 @@ export function InvestmentsListTab({
                     nameKey="name"
                     cx="50%"
                     cy="50%"
+                    startAngle={90}
+                    endAngle={-270}
                     innerRadius={58}
                     outerRadius={84}
                     paddingAngle={5}
                     cornerRadius={8}
                     stroke="none"
+                    isAnimationActive={!reducedMotion}
+                    animationBegin={60}
+                    animationDuration={750}
+                    animationEasing="ease-out"
+                    onMouseEnter={(_, idx) => setActiveSliceIndex(idx)}
+                    onMouseLeave={() => setActiveSliceIndex(null)}
                   >
-                    {distributionData.map((entry) => (
-                      <Cell key={entry.name} fill={entry.color} />
+                    {distributionData.map((entry, idx) => (
+                      <Cell
+                        key={entry.name}
+                        fill={entry.color}
+                        fillOpacity={
+                          activeSliceIndex === null || activeSliceIndex === idx ? 1 : 0.55
+                        }
+                      />
                     ))}
                   </Pie>
                   <Tooltip
@@ -116,7 +134,7 @@ export function InvestmentsListTab({
                       if (!active || !payload?.length) return null;
                       const item = payload[0].payload as InvSlice;
                       return (
-                        <div className="bg-card border border-line rounded-2xl px-3.5 py-2.5 shadow-lg text-xs">
+                        <div className="glass-tooltip rounded-2xl px-3.5 py-2.5 text-xs">
                           <div className="flex items-center gap-2 font-bold text-ink mb-0.5">
                             <span
                               className="w-2.5 h-2.5 rounded-full"
@@ -124,17 +142,19 @@ export function InvestmentsListTab({
                             />
                             <span>{item.name}</span>
                           </div>
-                          <p className="font-extrabold text-sm text-ink">
+                          <p className="font-extrabold text-sm text-ink tabular-nums">
                             {formatCurrency(item.value, privacyMode)}
                           </p>
-                          <p className="text-ink-muted">{item.pct}% do valor líquido guardado</p>
+                          <p className="text-ink-muted tabular-nums">
+                            {item.pct}% do valor líquido guardado
+                          </p>
                         </div>
                       );
                     }}
                   />
                 </PieChart>
               </ResponsiveContainer>
-            </div>
+            </ChartReveal>
 
             <div className="space-y-2 pt-3 border-t border-line-subtle">
               {distributionData.map((slice) => (
@@ -238,7 +258,7 @@ export function InvestmentsListTab({
                       </>
                     ) : (
                       <>
-                        <div className="text-right mr-1">
+                        <div className="text-right mr-1 tabular-nums">
                           <p className="text-sm sm:text-base font-extrabold text-ink">
                             {formatCurrency(calc.netTotal, privacyMode)}
                           </p>

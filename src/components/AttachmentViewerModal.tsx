@@ -4,6 +4,7 @@ import { resolveAttachmentBlobUrlWithCloud } from '../services/syncEngine';
 import { Expense } from '../types';
 import { formatFileSize } from '../utils/attachments';
 import { formatCurrency, formatDateBR } from '../utils/format';
+import { registerOpenModal } from './motion/BottomSheetModal';
 
 interface AttachmentViewerModalProps {
   expense: Expense | null;
@@ -18,6 +19,11 @@ export function AttachmentViewerModal({
 }: AttachmentViewerModalProps) {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!expense?.attachmentMeta) return;
+    return registerOpenModal();
+  }, [expense?.attachmentMeta]);
 
   useEffect(() => {
     const meta = expense?.attachmentMeta;

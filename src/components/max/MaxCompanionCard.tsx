@@ -1,0 +1,78 @@
+import { motion } from 'framer-motion';
+import { ArrowRight, Flag } from 'lucide-react';
+import { playTap } from '../../utils/soundEngine';
+import { useAppMotion } from '../motion/useAppMotion';
+import { MaxAvatar } from './MaxAvatar';
+import { MaxActionType, MaxBrainOutput } from './maxBrain';
+
+interface MaxCompanionCardProps {
+  brain: MaxBrainOutput;
+  onExecuteAction: (actionType: MaxActionType) => void;
+  onOpenGuide: () => void;
+}
+
+export function MaxCompanionCard({
+  brain,
+  onExecuteAction,
+  onOpenGuide,
+}: MaxCompanionCardProps) {
+  const { tapScale } = useAppMotion();
+
+  return (
+    <section
+      id="max-companion-card"
+      className="bg-card rounded-3xl p-4 sm:p-5 border border-line shadow-sm flex items-center gap-3.5 sm:gap-5"
+    >
+      <MaxAvatar mood={brain.mood} size="md" asButton onClick={onOpenGuide} />
+
+      <div className="flex-1 min-w-0 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-accent-soft-ink bg-accent-soft px-2.5 py-0.5 rounded-full">
+            <Flag className="w-3 h-3" />
+            MAX • Seu piloto
+          </span>
+
+          <button
+            type="button"
+            onClick={() => {
+              playTap();
+              onOpenGuide();
+            }}
+            className="text-xs font-bold text-ink-muted hover:text-ink transition"
+          >
+            Central do Max
+          </button>
+        </div>
+
+        <p className="text-xs sm:text-sm font-bold text-ink leading-snug">{brain.headline}</p>
+
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <motion.button
+            type="button"
+            whileTap={tapScale}
+            onClick={() => {
+              playTap();
+              onExecuteAction(brain.action.actionType);
+            }}
+            className="inline-flex items-center gap-1.5 bg-accent hover:bg-accent-hover text-accent-fg text-xs font-bold px-3.5 py-2 rounded-xl shadow-sm transition"
+          >
+            <span>{brain.action.label}</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </motion.button>
+
+          <motion.button
+            type="button"
+            whileTap={tapScale}
+            onClick={() => {
+              playTap();
+              onOpenGuide();
+            }}
+            className="inline-flex items-center gap-1.5 bg-subtle hover:bg-elevated border border-line text-ink-secondary hover:text-ink text-xs font-bold px-3 py-2 rounded-xl transition"
+          >
+            Resumo do mês
+          </motion.button>
+        </div>
+      </div>
+    </section>
+  );
+}

@@ -1,3 +1,4 @@
+import { motion } from 'framer-motion';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -20,6 +21,8 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import React, { useRef, useState } from 'react';
 import { CATEGORIES, CATEGORY_MAP, THEMES } from '../data/initialData';
@@ -39,10 +42,16 @@ import {
   summarizeMonthIncomes,
 } from '../utils/budgetMath';
 import { formatCurrency, formatMonthLabel } from '../utils/format';
+import { playSuccess, playTap, useSoundEnabled } from '../utils/soundEngine';
 import { RecurringBillsSection } from './ajustes/RecurringBillsSection';
 import { CategoryIcon } from './CategoryIcon';
 import { CurrencyInput } from './CurrencyInput';
+import { InfoTip } from './InfoTip';
+import { MaxAvatar } from './max/MaxAvatar';
+import { useMaxEnabled } from './max/maxBrain';
 import { MonthSelector } from './MonthSelector';
+import { GpuProgressBar } from './motion/MotionCard';
+import { SPRING_SNAPPY, useAppMotion } from './motion/useAppMotion';
 import { CloudSyncState, SyncStatusBadge } from './SyncStatusBadge';
 
 interface AjustesViewProps {
@@ -77,6 +86,7 @@ interface AjustesViewProps {
   onExportBackup: () => Promise<void>;
   onImportBackup: (file: File) => Promise<{ ok: boolean; message: string }>;
   onResetAll: () => void;
+  onReplayMaxIntro: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -146,8 +156,12 @@ export function AjustesView({
   onExportBackup,
   onImportBackup,
   onResetAll,
+  onReplayMaxIntro,
   onNotify,
 }: AjustesViewProps) {
+  const { reducedMotion, tapScale } = useAppMotion();
+  const [soundEnabled, setSoundEnabled] = useSoundEnabled();
+  const [maxEnabled, setMaxEnabled] = useMaxEnabled();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [saveScope, setSaveScope] = useState<'month_only' | 'set_default'>('set_default');
   const [confirmReset, setConfirmReset] = useState(false);
@@ -281,20 +295,26 @@ export function AjustesView({
       {/* Conta e Sincronização em Nuvem (PC <-> Celular) */}
       <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
             <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
               <Cloud className="w-5 h-5" />
             </div>
-            <div className="min-w-0">
-              <h2 className="text-base font-extrabold text-ink truncate">
-                Conta e Sincronização na Nuvem
-              </h2>
-              <p className="text-xs text-ink-muted truncate">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h2 className="text-base font-extrabold text-ink leading-snug">
+                  Conta e Sincronização na Nuvem
+                </h2>
+                <InfoTip
+                  title="Funciona mesmo sem internet"
+                  text="Tudo o que você anota é salvo na hora neste aparelho (modo offline) e sincronizado automaticamente na nuvem entre seu celular e computador assim que houver conexão."
+                />
+              </div>
+              <p className="text-xs text-ink-muted leading-snug mt-0.5 break-words">
                 {userEmail
                   ? `Conectado como ${userEmail}`
                   : isCloudConfigured
                     ? 'Entre na sua conta para sincronizar entre computador e celular'
-                    : 'Modo local ativo (veja SETUP_NUVEM.md para ligar o Supabase)'}
+                    : 'Salvo neste aparelho (sincronização na nuvem desativada)'}
               </p>
             </div>
           </div>
@@ -367,10 +387,14 @@ export function AjustesView({
             const active = theme === item.key;
             const isPB = item.key === 'pb';
             return (
-              <button
+              <motion.button
                 key={item.key}
                 type="button"
-                onClick={() => onChangeTheme(item.key)}
+                whileTap={tapScale}
+                onClick={() => {
+                  playTap();
+                  onChangeTheme(item.key);
+                }}
                 className={`relative flex flex-col items-start p-3.5 rounded-2xl border-2 text-left transition ${
                   active
                     ? 'border-accent bg-accent-soft/60 shadow-sm'
@@ -397,9 +421,112 @@ export function AjustesView({
                 <span className="text-[11px] text-ink-muted leading-snug mt-0.5">
                   {item.description}
                 </span>
-              </button>
+              </motion.button>
             );
           })}
+        </div>
+      </section>
+
+      {/* Sons Interativos */}
+      <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
+            {soundEnabled ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-base font-extrabold text-ink">Sons interativos</h2>
+            <p className="text-xs text-ink-muted">
+              Toques táteis e retornos sonoros suaves ao salvar lançamentos e atingir metas
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          <motion.button
+            type="button"
+            whileTap={tapScale}
+            onClick={() => playSuccess(true)}
+            className="text-xs font-bold bg-subtle hover:bg-accent-soft text-ink-secondary hover:text-accent-soft-ink border border-line px-3 py-2 rounded-xl transition"
+          >
+            Testar som
+          </motion.button>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={soundEnabled}
+            aria-label={soundEnabled ? 'Desativar sons interativos' : 'Ativar sons interativos'}
+            onClick={() => setSoundEnabled(!soundEnabled)}
+            className={`relative w-12 h-7 rounded-full p-1 transition-colors ${
+              soundEnabled ? 'bg-accent' : 'bg-subtle border border-line'
+            }`}
+          >
+            <motion.span
+              layout
+              transition={reducedMotion ? { duration: 0 } : SPRING_SNAPPY}
+              className={`block w-5 h-5 rounded-full shadow-sm ${
+                soundEnabled ? 'bg-accent-fg ml-auto' : 'bg-ink-muted mr-auto'
+              }`}
+            />
+          </button>
+        </div>
+      </section>
+
+      {/* Mostrar Max (Piloto & Guia) */}
+      <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <MaxAvatar mood={maxEnabled ? 'hero' : 'privacy'} size="sm" />
+            <div className="min-w-0">
+              <h2 className="text-base font-extrabold text-ink">Mostrar Max (Piloto & Guia)</h2>
+              <p className="text-xs text-ink-muted">
+                Exibe seu copiloto financeiro com resumo do mês e atalhos rápidos
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={maxEnabled}
+            aria-label={maxEnabled ? 'Ocultar Max' : 'Mostrar Max'}
+            onClick={() => {
+              setMaxEnabled(!maxEnabled);
+              onNotify(
+                !maxEnabled
+                  ? 'Max ativado! Seu piloto voltou para o grid.'
+                  : 'Max ocultado. Você pode reativar aqui quando quiser.'
+              );
+            }}
+            className={`relative w-12 h-7 rounded-full p-1 transition-colors shrink-0 ${
+              maxEnabled ? 'bg-accent' : 'bg-subtle border border-line'
+            }`}
+          >
+            <motion.span
+              layout
+              transition={reducedMotion ? { duration: 0 } : SPRING_SNAPPY}
+              className={`block w-5 h-5 rounded-full shadow-sm ${
+                maxEnabled ? 'bg-accent-fg ml-auto' : 'bg-ink-muted mr-auto'
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="pt-3 border-t border-line-subtle flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs text-ink-muted">
+            Quer ver novamente como o Max funciona?
+          </span>
+          <motion.button
+            type="button"
+            whileTap={tapScale}
+            onClick={() => {
+              playTap();
+              onReplayMaxIntro();
+            }}
+            className="text-xs font-bold bg-subtle hover:bg-accent-soft text-ink-secondary hover:text-accent-soft-ink border border-line px-3.5 py-2 rounded-xl transition"
+          >
+            Rever apresentação do Max
+          </motion.button>
         </div>
       </section>
 
@@ -463,7 +590,10 @@ export function AjustesView({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1.5 rounded-2xl bg-subtle border border-line">
           <button
             type="button"
-            onClick={() => setSaveScope('month_only')}
+            onClick={() => {
+              playTap();
+              setSaveScope('month_only');
+            }}
             className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition ${
               saveScope === 'month_only'
                 ? 'bg-accent text-accent-fg shadow-sm'
@@ -475,7 +605,10 @@ export function AjustesView({
 
           <button
             type="button"
-            onClick={() => setSaveScope('set_default')}
+            onClick={() => {
+              playTap();
+              setSaveScope('set_default');
+            }}
             className={`py-2.5 px-3 rounded-xl text-xs font-extrabold transition ${
               saveScope === 'set_default'
                 ? 'bg-accent text-accent-fg shadow-sm'
@@ -488,13 +621,22 @@ export function AjustesView({
 
         {/* Seletor: Valores fixos (R$) vs Percentual das entradas (%) */}
         <div className="space-y-1.5">
-          <span className="block text-xs font-bold text-ink-secondary">
-            Como você prefere definir seus limites?
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="text-xs font-bold text-ink-secondary">
+              Como você prefere definir seus limites?
+            </span>
+            <InfoTip
+              title="Reais fixos (R$) ou Percentual (%)"
+              text="Em R$, seus limites ficam fixos. Em %, eles se ajustam automaticamente se você ganhar mais ou menos no mês."
+            />
+          </div>
           <div className="grid grid-cols-2 gap-2 p-1.5 rounded-2xl bg-subtle border border-line">
             <button
               type="button"
-              onClick={() => handleSwitchBudgetMode('fixed')}
+              onClick={() => {
+                playTap();
+                handleSwitchBudgetMode('fixed');
+              }}
               className={`inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-extrabold transition ${
                 !isPercentMode
                   ? 'bg-card text-ink border border-line shadow-sm'
@@ -507,7 +649,10 @@ export function AjustesView({
 
             <button
               type="button"
-              onClick={() => handleSwitchBudgetMode('percent')}
+              onClick={() => {
+                playTap();
+                handleSwitchBudgetMode('percent');
+              }}
               className={`inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-extrabold transition ${
                 isPercentMode
                   ? 'bg-card text-ink border border-line shadow-sm'
@@ -625,14 +770,11 @@ export function AjustesView({
             </span>
           </div>
 
-          <div className="w-full h-3 bg-subtle rounded-full overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all duration-300 ${
-                exceedsBudget ? 'bg-rose-500' : 'bg-emerald-500'
-              }`}
-              style={{ width: `${exceedsBudget ? 100 : progressBarPct}%` }}
-            />
-          </div>
+          <GpuProgressBar
+            percentage={exceedsBudget ? 100 : progressBarPct}
+            heightClassName="h-3"
+            barClassName={exceedsBudget ? 'bg-rose-500' : 'bg-emerald-500'}
+          />
 
           <div className="flex items-start gap-2 pt-0.5">
             {isPercentMode ? (
@@ -717,15 +859,15 @@ export function AjustesView({
           onClick={() => setShowRulesSection((v) => !v)}
           className="w-full flex items-center justify-between gap-3 p-5 sm:p-6 text-left hover:bg-elevated/50 transition"
         >
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
             <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
               <Sparkles className="w-5 h-5" />
             </div>
-            <div className="min-w-0">
-              <h2 className="text-base font-extrabold text-ink truncate">
+            <div className="min-w-0 flex-1">
+              <h2 className="text-base font-extrabold text-ink leading-snug">
                 Regras de Importação (Aprendidas e Ignoradas)
               </h2>
-              <p className="text-xs text-ink-muted truncate">
+              <p className="text-xs text-ink-muted leading-snug mt-0.5">
                 Estabelecimentos que o app aprendeu a classificar ou ignorar nos seus extratos
               </p>
             </div>
@@ -826,13 +968,13 @@ export function AjustesView({
         )}
       </section>
 
-      {/* Backup e Limpeza */}
+      {/* Cópia de Segurança e Limpeza */}
       <section className="bg-card rounded-3xl p-5 sm:p-6 border border-line shadow-sm space-y-4">
         <div>
-          <h2 className="text-base font-extrabold text-ink">Backup e limpeza</h2>
+          <h2 className="text-base font-extrabold text-ink">Cópia de segurança e limpeza</h2>
           <p className="text-xs text-ink-muted">
-            Anexos ficam em store binária separada (`anexos_blobs`) e são incluídos automaticamente
-            ao exportar seu backup JSON.
+            Baixe uma cópia completa dos seus lançamentos, metas e comprovantes anexados para
+            guardar com segurança ou restaurar em outro aparelho.
           </p>
         </div>
 
@@ -841,12 +983,12 @@ export function AjustesView({
             type="button"
             onClick={async () => {
               await onExportBackup();
-              onNotify('Backup completo baixado com sucesso!');
+              onNotify('Cópia de segurança salva com sucesso!');
             }}
             className="flex items-center justify-center gap-2 py-3 px-4 rounded-2xl border border-line bg-subtle hover:opacity-90 text-sm font-bold text-ink transition"
           >
             <Download className="w-4 h-4 text-accent-soft-ink" />
-            Exportar Backup (JSON)
+            Baixar cópia de segurança
           </button>
 
           <button
@@ -855,7 +997,7 @@ export function AjustesView({
             className="flex items-center justify-center gap-2 py-3 px-4 rounded-2xl border border-line bg-subtle hover:opacity-90 text-sm font-bold text-ink transition"
           >
             <Upload className="w-4 h-4 text-accent-soft-ink" />
-            Importar Backup (JSON)
+            Restaurar cópia salva
           </button>
           <input
             ref={fileInputRef}

@@ -1,15 +1,22 @@
+import { motion } from 'framer-motion';
 import { Award, BarChart3, Landmark, PiggyBank, Plus, TrendingUp } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { THEME_MAP } from '../data/initialData';
 import { NewInvestmentInput } from '../hooks/useFinanceStore';
 import { Investment, RatesData, ThemeKey } from '../types';
+import { triggerCelebration } from '../utils/celebration';
 import { formatCurrency, getTodayISO } from '../utils/format';
 import { calculateInvestmentYieldToDate } from '../utils/investmentMath';
+import { playSuccess, playTap } from '../utils/soundEngine';
+import { InfoTip } from './InfoTip';
 import { InvestmentModal } from './investments/InvestmentModal';
 import { InvestmentsListTab } from './investments/InvestmentsListTab';
 import { InvestmentsOverviewTab } from './investments/InvestmentsOverviewTab';
 import { RatesHeaderBar } from './investments/RatesHeaderBar';
 import { MonthSelector } from './MonthSelector';
+import { AnimatedCurrency } from './motion/AnimatedCurrency';
+import { GpuProgressBar } from './motion/MotionCard';
+import { SPRING_SNAPPY, useAppMotion } from './motion/useAppMotion';
 
 interface InvestimentosViewProps {
   theme: ThemeKey;
@@ -26,6 +33,7 @@ interface InvestimentosViewProps {
   onAddInvestment: (input: NewInvestmentInput) => void;
   onUpdateInvestment: (updated: Investment) => void;
   onDeleteInvestment: (id: string) => void;
+  onGoalCelebrated?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -44,8 +52,10 @@ export function InvestimentosView({
   onAddInvestment,
   onUpdateInvestment,
   onDeleteInvestment,
+  onGoalCelebrated,
   onNotify,
 }: InvestimentosViewProps) {
+  const { reducedMotion, tapScale } = useAppMotion();
   const themeMeta = THEME_MAP[theme];
   const todayIso = getTodayISO();
 
@@ -101,10 +111,24 @@ export function InvestimentosView({
         ...existing,
         ...payload,
       });
+      playSuccess();
       onNotify('Investimento atualizado!');
     } else {
       onAddInvestment(payload);
-      onNotify('Novo aporte salvo com cálculo de rendimento!');
+      const isSelectedMonth = payload.date.slice(0, 7) === selectedMonth;
+      const crossedGoal =
+        investmentGoal > 0 &&
+        isSelectedMonth &&
+        monthSaved < investmentGoal &&
+        monthSaved + payload.amount >= investmentGoal;
+      if (crossedGoal) {
+        triggerCelebration(theme);
+        onGoalCelebrated?.();
+        onNotify('Parabéns! Você atingiu 100% da sua meta de investimento deste mês!');
+      } else {
+        playSuccess();
+        onNotify('Aporte registrado! O rendimento já está sendo calculado.');
+      }
     }
   };
 
@@ -113,14 +137,18 @@ export function InvestimentosView({
       {/* Topo */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <MonthSelector selectedMonth={selectedMonth} onChangeMonth={onChangeMonth} />
-        <button
+        <motion.button
           type="button"
-          onClick={openNewModal}
-          className="inline-flex items-center gap-2 bg-accent hover:bg-accent-hover active:scale-95 text-accent-fg text-xs sm:text-sm font-bold px-4 py-2.5 rounded-2xl shadow-sm transition"
+          whileTap={tapScale}
+          onClick={() => {
+            playTap();
+            openNewModal();
+          }}
+          className="inline-flex items-center gap-2 bg-accent hover:bg-accent-hover text-accent-fg text-xs sm:text-sm font-bold px-4 py-2.5 rounded-2xl shadow-sm transition"
         >
           <Plus className="w-4 h-4" />
-          Novo Investimento
-        </button>
+          Registrar aporte
+        </motion.button>
       </div>
 
       {/* Resumo Consolidado + Meta Mensal */}
@@ -134,25 +162,30 @@ export function InvestimentosView({
           </div>
 
           <div>
-            <p className="text-3xl sm:text-4xl font-extrabold tracking-tight">
-              {formatCurrency(totals.netTotal, privacyMode)}
+            <p className="text-3xl sm:text-4xl font-extrabold tracking-tight tabular-nums">
+              <AnimatedCurrency value={totals.netTotal} privacyMode={privacyMode} />
             </p>
-            <p className="text-xs sm:text-sm opacity-90 mt-1">
-              Já descontando a estimativa de Imposto de Renda
+            <p className="inline-flex items-center gap-1.5 text-xs sm:text-sm opacity-90 mt-1">
+              <span>Já descontando a estimativa de Imposto de Renda</span>
+              <InfoTip
+                variant="hero"
+                title="Como funciona o Imposto de Renda?"
+                text="O imposto (IR) incide só sobre o lucro, nunca sobre o valor que você guardou — e quanto mais tempo fica aplicado, menor a alíquota."
+              />
             </p>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 pt-3 border-t border-white/15 text-xs">
             <div>
               <span className="opacity-80 block">Total aplicado</span>
-              <strong className="text-sm sm:text-base font-extrabold">
-                {formatCurrency(totals.principal, privacyMode)}
+              <strong className="text-sm sm:text-base font-extrabold tabular-nums">
+                <AnimatedCurrency value={totals.principal} privacyMode={privacyMode} />
               </strong>
             </div>
             <div>
               <span className="opacity-80 block">Rendimento até hoje</span>
-              <strong className="text-sm sm:text-base font-extrabold text-emerald-300">
-                +{formatCurrency(totals.netYield, privacyMode)}
+              <strong className="text-sm sm:text-base font-extrabold text-emerald-300 tabular-nums">
+                <AnimatedCurrency value={totals.netYield} privacyMode={privacyMode} prefix="+" />
               </strong>
             </div>
           </div>
@@ -164,8 +197,8 @@ export function InvestimentosView({
               <span className="text-xs font-bold text-ink-muted uppercase tracking-wide">
                 Guardado no mês selecionado
               </span>
-              <p className="text-2xl sm:text-3xl font-extrabold text-ink mt-0.5">
-                {formatCurrency(monthSaved, privacyMode)}
+              <p className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight mt-0.5 tabular-nums">
+                <AnimatedCurrency value={monthSaved} privacyMode={privacyMode} />
               </p>
             </div>
             <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
@@ -178,17 +211,16 @@ export function InvestimentosView({
           </div>
 
           <div className="space-y-1.5">
-            <div className="flex justify-between text-xs font-bold text-ink-secondary">
+            <div className="flex justify-between text-xs font-bold text-ink-secondary tabular-nums">
               <span>Meta mensal: {formatCurrency(investmentGoal, privacyMode)}</span>
               <span>{goalPct}%</span>
             </div>
-            <div className="w-full h-3 bg-subtle rounded-full overflow-hidden">
-              <div
-                className="h-full bg-emerald-500 rounded-full transition-all duration-500"
-                style={{ width: `${goalPct}%` }}
-              />
-            </div>
-            <p className="text-xs font-medium text-ink-muted pt-0.5">
+            <GpuProgressBar
+              percentage={goalPct}
+              heightClassName="h-3"
+              barClassName="bg-emerald-500"
+            />
+            <p className="text-xs font-medium text-ink-muted pt-0.5 tabular-nums">
               {investmentGoal <= 0
                 ? 'Defina sua meta mensal em Ajustes para acompanhar o progresso.'
                 : remainingForGoal <= 0
@@ -199,62 +231,116 @@ export function InvestimentosView({
         </div>
       </section>
 
-      {/* Segmented Control: 2 Abas Internas Limpas (Visão Geral | Meus Aportes) */}
-      <div className="grid grid-cols-2 gap-1.5 p-1.5 bg-card border border-line rounded-2xl shadow-sm">
-        <button
-          type="button"
-          onClick={() => setSubTab('visao_geral')}
-          className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-extrabold transition ${
-            subTab === 'visao_geral'
-              ? 'bg-accent text-accent-fg shadow-sm'
-              : 'text-ink-secondary hover:text-ink'
-          }`}
-        >
-          <BarChart3 className="w-4 h-4" />
-          Visão Geral
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSubTab('aportes')}
-          className={`flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-extrabold transition ${
-            subTab === 'aportes'
-              ? 'bg-accent text-accent-fg shadow-sm'
-              : 'text-ink-secondary hover:text-ink'
-          }`}
-        >
-          <Landmark className="w-4 h-4" />
-          Meus Aportes ({allInvestments.length})
-        </button>
-      </div>
-
-      {subTab === 'visao_geral' ? (
-        <div className="space-y-4">
-          <RatesHeaderBar
-            rates={rates}
-            isRefreshingRates={isRefreshingRates}
-            onRefreshRates={onRefreshRates}
-            onSetManualRates={onSetManualRates}
-            onNotify={onNotify}
-          />
-          <InvestmentsOverviewTab
-            allInvestments={allInvestments}
-            rates={rates}
-            primaryChartColor={themeMeta.barGastoColor}
-            privacyMode={privacyMode}
-            onOpenNewModal={openNewModal}
-          />
-        </div>
+      {/* Estado Vazio Orientativo quando ainda não há aportes */}
+      {allInvestments.length === 0 ? (
+        <section className="bg-card rounded-3xl p-8 border border-line shadow-sm text-center">
+          <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center mx-auto mb-3">
+            <PiggyBank className="w-7 h-7" />
+          </div>
+          <h2 className="text-base sm:text-lg font-extrabold text-ink">
+            Você ainda não registrou nenhum investimento
+          </h2>
+          <p className="text-xs sm:text-sm text-ink-muted mt-1.5 mb-5 max-w-md mx-auto">
+            Anote sua caixinha, CDB ou poupança e o aplicativo calcula o rendimento do CDI
+            automaticamente para você acompanhar quanto já ganhou.
+          </p>
+          <motion.button
+            type="button"
+            whileTap={tapScale}
+            onClick={() => {
+              playTap();
+              openNewModal();
+            }}
+            className="inline-flex items-center gap-2 bg-accent hover:bg-accent-hover text-accent-fg text-sm font-bold px-5 py-3 rounded-2xl shadow-sm transition"
+          >
+            <Plus className="w-4 h-4" />
+            Registrar primeiro aporte
+          </motion.button>
+        </section>
       ) : (
-        <InvestmentsListTab
-          enrichedInvestments={enrichedInvestments}
-          netTotal={totals.netTotal}
-          palette={themeMeta.investmentPalette}
-          privacyMode={privacyMode}
-          onOpenNewModal={openNewModal}
-          onEdit={openEditModal}
-          onDelete={onDeleteInvestment}
-        />
+        <>
+          {/* Segmented Control com Pílula Deslizante: Visão Geral | Meus Aportes */}
+          <div className="grid grid-cols-2 gap-1.5 p-1.5 bg-card border border-line rounded-2xl shadow-sm">
+            <button
+              type="button"
+              onClick={() => {
+                playTap();
+                setSubTab('visao_geral');
+              }}
+              className={`relative flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-extrabold transition ${
+                subTab === 'visao_geral'
+                  ? 'text-accent-fg'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
+            >
+              {subTab === 'visao_geral' && (
+                <motion.span
+                  layoutId="investments-tab-pill"
+                  transition={reducedMotion ? { duration: 0 } : SPRING_SNAPPY}
+                  className="absolute inset-0 rounded-xl bg-accent shadow-sm"
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center gap-2">
+                <BarChart3 className="w-4 h-4" />
+                Visão Geral
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                playTap();
+                setSubTab('aportes');
+              }}
+              className={`relative flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-extrabold transition ${
+                subTab === 'aportes'
+                  ? 'text-accent-fg'
+                  : 'text-ink-secondary hover:text-ink'
+              }`}
+            >
+              {subTab === 'aportes' && (
+                <motion.span
+                  layoutId="investments-tab-pill"
+                  transition={reducedMotion ? { duration: 0 } : SPRING_SNAPPY}
+                  className="absolute inset-0 rounded-xl bg-accent shadow-sm"
+                />
+              )}
+              <span className="relative z-10 inline-flex items-center gap-2 tabular-nums">
+                <Landmark className="w-4 h-4" />
+                Meus Aportes ({allInvestments.length})
+              </span>
+            </button>
+          </div>
+
+          {subTab === 'visao_geral' ? (
+            <div className="space-y-4">
+              <RatesHeaderBar
+                rates={rates}
+                isRefreshingRates={isRefreshingRates}
+                onRefreshRates={onRefreshRates}
+                onSetManualRates={onSetManualRates}
+                onNotify={onNotify}
+              />
+              <InvestmentsOverviewTab
+                allInvestments={allInvestments}
+                rates={rates}
+                primaryChartColor={themeMeta.barGastoColor}
+                privacyMode={privacyMode}
+                onOpenNewModal={openNewModal}
+              />
+            </div>
+          ) : (
+            <InvestmentsListTab
+              enrichedInvestments={enrichedInvestments}
+              netTotal={totals.netTotal}
+              palette={themeMeta.investmentPalette}
+              privacyMode={privacyMode}
+              onOpenNewModal={openNewModal}
+              onEdit={openEditModal}
+              onDelete={onDeleteInvestment}
+            />
+          )}
+        </>
       )}
 
       <p className="text-xs text-ink-muted text-center px-2">

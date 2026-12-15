@@ -1,3 +1,4 @@
+import { motion } from 'framer-motion';
 import {
   AlertCircle,
   CheckCircle2,
@@ -13,6 +14,9 @@ import {
 } from 'lucide-react';
 import React, { useState } from 'react';
 import { isCloudConfigured, supabase, translateAuthError } from '../services/supabase';
+import { playTap } from '../utils/soundEngine';
+import { BottomSheetModal } from './motion/BottomSheetModal';
+import { SPRING_SNAPPY, useAppMotion } from './motion/useAppMotion';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -21,6 +25,7 @@ interface AuthModalProps {
 }
 
 export function AuthModal({ isOpen, onClose, onAuthSuccess }: AuthModalProps) {
+  const { reducedMotion } = useAppMotion();
   const [mode, setMode] = useState<'login' | 'signup' | 'forgot'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -28,8 +33,6 @@ export function AuthModal({ isOpen, onClose, onAuthSuccess }: AuthModalProps) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
-
-  if (!isOpen) return null;
 
   const resetMessages = () => {
     setError('');
@@ -108,89 +111,99 @@ export function AuthModal({ isOpen, onClose, onAuthSuccess }: AuthModalProps) {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-sm p-0 sm:p-4"
-      onClick={onClose}
+    <BottomSheetModal
+      isOpen={isOpen}
+      onClose={onClose}
+      maxWidthClass="sm:max-w-md"
+      panelClassName="px-5 pb-5 pt-2 sm:p-6 max-h-[92vh] overflow-y-auto space-y-5"
     >
-      <div
-        className="w-full sm:max-w-md bg-card rounded-t-3xl sm:rounded-3xl shadow-2xl border border-line p-5 sm:p-6 max-h-[92vh] overflow-y-auto space-y-5"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
-              <Cloud className="w-5 h-5" />
-            </div>
-            <div>
-              <h2 className="text-lg font-extrabold text-ink">
-                {mode === 'forgot'
-                  ? 'Recuperar senha'
-                  : mode === 'signup'
-                    ? 'Criar conta gratuita'
-                    : 'Sincronizar na nuvem'}
-              </h2>
-              <p className="text-xs text-ink-muted">
-                Use no computador e no celular sempre atualizados
-              </p>
-            </div>
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
+            <Cloud className="w-5 h-5" />
           </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-full bg-subtle text-ink-muted hover:text-ink transition"
-            aria-label="Fechar"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div>
+            <h2 className="text-lg font-extrabold text-ink tracking-tight">
+              {mode === 'forgot'
+                ? 'Recuperar senha'
+                : mode === 'signup'
+                  ? 'Criar conta gratuita'
+                  : 'Sincronizar na nuvem'}
+            </h2>
+            <p className="text-xs text-ink-muted">
+              Use no computador e no celular sempre atualizados
+            </p>
+          </div>
         </div>
 
-        {!isCloudConfigured ? (
-          <div className="rounded-2xl bg-subtle border border-line p-4 space-y-2.5 text-xs sm:text-sm text-ink-secondary">
-            <p className="font-extrabold text-ink">Nuvem ainda não configurada neste ambiente</p>
-            <p>
-              O aplicativo está operando normalmente no <strong>modo local</strong> (tudo salvo com
-              segurança neste aparelho).
-            </p>
-            <p className="text-xs text-ink-muted">
-              Para ligar a sincronização com o Supabase, siga os 4 passos do arquivo{' '}
-              <code>SETUP_NUVEM.md</code> na raiz do projeto.
-            </p>
-          </div>
-        ) : (
-          <>
-            {mode !== 'forgot' && (
-              <div className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-subtle border border-line">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('login');
-                    resetMessages();
-                  }}
-                  className={`py-2 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition ${
-                    mode === 'login'
-                      ? 'bg-accent text-accent-fg shadow-sm'
-                      : 'text-ink-secondary hover:text-ink'
-                  }`}
-                >
-                  Entrar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('signup');
-                    resetMessages();
-                  }}
-                  className={`py-2 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition ${
-                    mode === 'signup'
-                      ? 'bg-accent text-accent-fg shadow-sm'
-                      : 'text-ink-secondary hover:text-ink'
-                  }`}
-                >
-                  Criar conta
-                </button>
-              </div>
-            )}
+        <button
+          type="button"
+          onClick={onClose}
+          className="p-2 rounded-full bg-subtle text-ink-muted hover:text-ink transition"
+          aria-label="Fechar"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      {!isCloudConfigured ? (
+        <div className="rounded-2xl bg-subtle border border-line p-4 space-y-2.5 text-xs sm:text-sm text-ink-secondary">
+          <p className="font-extrabold text-ink">Nuvem ainda não configurada neste ambiente</p>
+          <p>
+            O aplicativo está operando normalmente no <strong>modo local</strong> (tudo salvo com
+            segurança neste aparelho).
+          </p>
+          <p className="text-xs text-ink-muted">
+            Para ligar a sincronização com o Supabase, siga os 4 passos do arquivo{' '}
+            <code>SETUP_NUVEM.md</code> na raiz do projeto.
+          </p>
+        </div>
+      ) : (
+        <>
+          {mode !== 'forgot' && (
+            <div className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-subtle border border-line">
+              <button
+                type="button"
+                onClick={() => {
+                  playTap();
+                  setMode('login');
+                  resetMessages();
+                }}
+                className={`relative py-2 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition ${
+                  mode === 'login' ? 'text-accent-fg' : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {mode === 'login' && (
+                  <motion.span
+                    layoutId="auth-mode-pill"
+                    transition={reducedMotion ? { duration: 0 } : SPRING_SNAPPY}
+                    className="absolute inset-0 rounded-xl bg-accent shadow-sm"
+                  />
+                )}
+                <span className="relative z-10">Entrar</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playTap();
+                  setMode('signup');
+                  resetMessages();
+                }}
+                className={`relative py-2 px-3 rounded-xl text-xs sm:text-sm font-extrabold transition ${
+                  mode === 'signup' ? 'text-accent-fg' : 'text-ink-secondary hover:text-ink'
+                }`}
+              >
+                {mode === 'signup' && (
+                  <motion.span
+                    layoutId="auth-mode-pill"
+                    transition={reducedMotion ? { duration: 0 } : SPRING_SNAPPY}
+                    className="absolute inset-0 rounded-xl bg-accent shadow-sm"
+                  />
+                )}
+                <span className="relative z-10">Criar conta</span>
+              </button>
+            </div>
+          )}
 
             <form onSubmit={handleSubmit} className="space-y-3.5">
               <div>
@@ -321,8 +334,7 @@ export function AuthModal({ isOpen, onClose, onAuthSuccess }: AuthModalProps) {
             Continuar sem conta (só neste aparelho)
           </button>
         </div>
-      </div>
-    </div>
+    </BottomSheetModal>
   );
 }
 

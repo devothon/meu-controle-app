@@ -1,4 +1,5 @@
 import { ShoppingBag } from 'lucide-react';
+import { useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -15,8 +16,11 @@ import { CATEGORIES, PAYMENT_METHODS, ThemeMeta } from '../../data/initialData';
 import { CategoryKey, MonthPlan, PaymentMethod } from '../../types';
 import { formatCurrency } from '../../utils/format';
 import { CategoryIcon, PaymentIcon } from '../CategoryIcon';
+import { ChartReveal } from '../motion/ChartReveal';
+import { useAppMotion } from '../motion/useAppMotion';
 
 interface DashboardChartsSectionProps {
+  selectedMonth: string;
   spentByCategory: Record<CategoryKey, number>;
   spentByMethod: Record<PaymentMethod, number>;
   totalSpent: number;
@@ -43,6 +47,7 @@ interface DonutDatum {
 }
 
 export function DashboardChartsSection({
+  selectedMonth,
   spentByCategory,
   spentByMethod,
   totalSpent,
@@ -52,6 +57,8 @@ export function DashboardChartsSection({
   privacyMode,
   onOpenNewExpense,
 }: DashboardChartsSectionProps) {
+  const { reducedMotion } = useAppMotion();
+  const [activeSliceIndex, setActiveSliceIndex] = useState<number | null>(null);
   const donutData: DonutDatum[] = CATEGORIES.map((cat) => {
     const val = Number(spentByCategory[cat.key].toFixed(2));
     const pct = totalSpent > 0 ? Math.round((val / totalSpent) * 100) : 0;
@@ -102,45 +109,59 @@ export function DashboardChartsSection({
                 <ShoppingBag className="w-6 h-6" />
               </div>
               <p className="text-sm font-bold text-ink">Nenhum gasto anotado neste mês</p>
-              <p className="text-xs text-ink-muted mt-1 mb-4">
-                Assim que você registrar uma compra, o gráfico aparece aqui.
+              <p className="text-xs text-ink-muted mt-1 mb-4 max-w-xs">
+                Anote seu primeiro gasto do mês para ver exatamente para onde o dinheiro está indo.
               </p>
               <button
                 type="button"
                 onClick={onOpenNewExpense}
                 className="text-xs font-bold bg-accent text-accent-fg hover:bg-accent-hover px-4 py-2.5 rounded-xl transition"
               >
-                + Anotar primeiro gasto
+                Lançar primeiro gasto
               </button>
             </div>
           ) : (
             <>
-              <div className="relative h-[220px] w-full">
+              <ChartReveal minHeight={220}>
                 <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
                   <span className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
                     Já gasto
                   </span>
-                  <span className="text-lg sm:text-xl font-extrabold text-ink">
+                  <span className="text-lg sm:text-xl font-extrabold text-ink tabular-nums">
                     {formatCurrency(totalSpent, privacyMode)}
                   </span>
                 </div>
 
                 <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
+                  <PieChart key={selectedMonth}>
                     <Pie
                       data={donutData}
                       dataKey="value"
                       nameKey="name"
                       cx="50%"
                       cy="50%"
+                      startAngle={90}
+                      endAngle={-270}
                       innerRadius={64}
                       outerRadius={90}
                       paddingAngle={5}
                       cornerRadius={8}
                       stroke="none"
+                      isAnimationActive={!reducedMotion}
+                      animationBegin={60}
+                      animationDuration={750}
+                      animationEasing="ease-out"
+                      onMouseEnter={(_, idx) => setActiveSliceIndex(idx)}
+                      onMouseLeave={() => setActiveSliceIndex(null)}
                     >
-                      {donutData.map((entry) => (
-                        <Cell key={entry.key} fill={entry.color} />
+                      {donutData.map((entry, idx) => (
+                        <Cell
+                          key={entry.key}
+                          fill={entry.color}
+                          fillOpacity={
+                            activeSliceIndex === null || activeSliceIndex === idx ? 1 : 0.55
+                          }
+                        />
                       ))}
                     </Pie>
                     <Tooltip
@@ -148,7 +169,7 @@ export function DashboardChartsSection({
                         if (!active || !payload?.length) return null;
                         const item = payload[0].payload as DonutDatum;
                         return (
-                          <div className="bg-card border border-line rounded-2xl px-3.5 py-2.5 shadow-lg text-xs">
+                          <div className="glass-tooltip rounded-2xl px-3.5 py-2.5 text-xs">
                             <div className="flex items-center gap-2 font-bold text-ink mb-0.5">
                               <span
                                 className="w-2.5 h-2.5 rounded-full"
@@ -156,17 +177,19 @@ export function DashboardChartsSection({
                               />
                               <span>{item.name}</span>
                             </div>
-                            <p className="font-extrabold text-sm text-ink">
+                            <p className="font-extrabold text-sm text-ink tabular-nums">
                               {formatCurrency(item.value, privacyMode)}
                             </p>
-                            <p className="text-ink-muted">{item.pct}% dos gastos do mês</p>
+                            <p className="text-ink-muted tabular-nums">
+                              {item.pct}% dos gastos do mês
+                            </p>
                           </div>
                         );
                       }}
                     />
                   </PieChart>
                 </ResponsiveContainer>
-              </div>
+              </ChartReveal>
 
               <div className="space-y-2 pt-3 border-t border-line-subtle">
                 {CATEGORIES.map((cat) => {
@@ -211,9 +234,10 @@ export function DashboardChartsSection({
             </p>
           </div>
 
-          <div className="h-[250px] w-full flex-1">
+          <ChartReveal minHeight={250} className="flex-1">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
+                key={selectedMonth}
                 data={barData}
                 margin={{ top: 14, right: 8, left: -8, bottom: 4 }}
                 barGap={6}
@@ -242,21 +266,21 @@ export function DashboardChartsSection({
                     const row = payload[0].payload as BarDatum;
                     const diff = row.Limite - row.Gasto;
                     return (
-                      <div className="bg-card border border-line rounded-2xl p-3.5 shadow-lg text-xs space-y-1.5 max-w-[230px]">
+                      <div className="glass-tooltip rounded-2xl p-3.5 text-xs space-y-1.5 max-w-[230px]">
                         <p className="font-extrabold text-sm text-ink">{row.name}</p>
-                        <div className="flex justify-between gap-4 text-ink-secondary">
+                        <div className="flex justify-between gap-4 text-ink-secondary tabular-nums">
                           <span>Limite do mês:</span>
                           <strong className="text-ink">
                             {formatCurrency(row.Limite, privacyMode)}
                           </strong>
                         </div>
-                        <div className="flex justify-between gap-4 text-ink-secondary">
+                        <div className="flex justify-between gap-4 text-ink-secondary tabular-nums">
                           <span>Já comprometido:</span>
                           <strong className="text-ink">
                             {formatCurrency(row.Gasto, privacyMode)}
                           </strong>
                         </div>
-                        <div className="pt-1 border-t border-line-subtle font-bold">
+                        <div className="pt-1 border-t border-line-subtle font-bold tabular-nums">
                           {diff >= 0 ? (
                             <span className="text-emerald-500">
                               Ainda sobram {formatCurrency(diff, privacyMode)} dentro do limite
@@ -276,16 +300,24 @@ export function DashboardChartsSection({
                   fill={themeMeta.barLimitColor}
                   radius={[8, 8, 4, 4]}
                   maxBarSize={32}
+                  isAnimationActive={!reducedMotion}
+                  animationBegin={60}
+                  animationDuration={650}
+                  animationEasing="ease-out"
                 />
                 <Bar
                   dataKey="Gasto"
                   fill={themeMeta.barGastoColor}
                   radius={[8, 8, 4, 4]}
                   maxBarSize={32}
+                  isAnimationActive={!reducedMotion}
+                  animationBegin={60}
+                  animationDuration={650}
+                  animationEasing="ease-out"
                 />
               </BarChart>
             </ResponsiveContainer>
-          </div>
+          </ChartReveal>
 
           <div className="flex items-center justify-center gap-6 pt-3 border-t border-line-subtle text-xs font-bold text-ink-secondary">
             <span className="inline-flex items-center gap-2">
@@ -319,9 +351,10 @@ export function DashboardChartsSection({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
-            <div className="h-[225px] w-full">
+            <ChartReveal minHeight={225}>
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
+                  key={selectedMonth}
                   data={paymentChartData}
                   layout="vertical"
                   margin={{ top: 4, right: 16, left: 4, bottom: 4 }}
@@ -347,28 +380,45 @@ export function DashboardChartsSection({
                     tick={{ fill: 'var(--text-secondary)', fontSize: 12, fontWeight: 700 }}
                   />
                   <Tooltip
-                    formatter={(val: number) => [
-                      formatCurrency(val, privacyMode),
-                      'Total no mês',
-                    ]}
                     cursor={{ fill: isDark ? 'rgba(255,255,255,0.04)' : 'rgba(15,23,42,0.04)' }}
-                    contentStyle={{
-                      backgroundColor: 'var(--bg-card)',
-                      borderColor: 'var(--border-card)',
-                      borderRadius: '14px',
-                      color: 'var(--text-primary)',
-                      fontSize: '12px',
-                      fontWeight: 700,
+                    content={({ active, payload }) => {
+                      if (!active || !payload?.length) return null;
+                      const row = payload[0].payload as (typeof paymentChartData)[number];
+                      return (
+                        <div className="glass-tooltip rounded-2xl px-3.5 py-2.5 text-xs space-y-0.5">
+                          <div className="flex items-center gap-2 font-bold text-ink">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full"
+                              style={{ backgroundColor: row.color }}
+                            />
+                            <span>{row.method}</span>
+                          </div>
+                          <p className="font-extrabold text-sm text-ink tabular-nums">
+                            {formatCurrency(row.valor, privacyMode)}
+                          </p>
+                          <p className="text-ink-muted tabular-nums">
+                            {row.share}% dos gastos do mês
+                          </p>
+                        </div>
+                      );
                     }}
                   />
-                  <Bar dataKey="valor" radius={[0, 8, 8, 0]} maxBarSize={22}>
+                  <Bar
+                    dataKey="valor"
+                    radius={[0, 8, 8, 0]}
+                    maxBarSize={22}
+                    isAnimationActive={!reducedMotion}
+                    animationBegin={60}
+                    animationDuration={650}
+                    animationEasing="ease-out"
+                  >
                     {paymentChartData.map((entry) => (
                       <Cell key={entry.method} fill={entry.color} />
                     ))}
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
-            </div>
+            </ChartReveal>
 
             <div className="grid grid-cols-2 gap-2.5">
               {paymentChartData.map((entry) => (
