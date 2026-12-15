@@ -18,8 +18,13 @@ interface Particle {
  * Dispara som elegante de conquista + micro-partículas em canvas temporário
  * nas cores do tema ativo (respeitando prefers-reduced-motion).
  */
-export function triggerCelebration(theme: ThemeKey): void {
-  playCelebration();
+export function triggerCelebration(
+  theme: ThemeKey,
+  options?: { silent?: boolean }
+): void {
+  if (!options?.silent) {
+    playCelebration();
+  }
 
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;

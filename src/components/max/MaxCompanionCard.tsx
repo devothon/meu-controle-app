@@ -2,6 +2,7 @@ import { motion } from 'framer-motion';
 import { ArrowRight, Flag } from 'lucide-react';
 import { playTap } from '../../utils/soundEngine';
 import { useAppMotion } from '../motion/useAppMotion';
+import { MAX_MOOD_META } from './maxAnimations';
 import { MaxAvatar } from './MaxAvatar';
 import { MaxActionType, MaxBrainOutput } from './maxBrain';
 
@@ -21,6 +22,7 @@ export function MaxCompanionCard({
   onOpenRecap,
 }: MaxCompanionCardProps) {
   const { tapScale } = useAppMotion();
+  const moodMeta = MAX_MOOD_META[brain.mood];
 
   return (
     <section
@@ -31,9 +33,11 @@ export function MaxCompanionCard({
 
       <div className="flex-1 min-w-0 space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-accent-soft-ink bg-accent-soft px-2.5 py-0.5 rounded-full">
+          <span
+            className={`inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full ${moodMeta.pillClass}`}
+          >
             <Flag className="w-3 h-3" />
-            MAX • Seu piloto
+            {moodMeta.badgeLabel}
           </span>
 
           <button

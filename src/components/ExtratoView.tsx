@@ -81,6 +81,7 @@ interface ExtratoViewProps {
   externalFilterRequest?: { token: number; filter: TimelineFilter } | null;
   subscriptionsRadar: SubscriptionsRadarResult;
   onGoToRecurringSettings: () => void;
+  onParsingStatementChange?: (isParsing: boolean) => void;
 }
 
 export function ExtratoView({
@@ -113,6 +114,7 @@ export function ExtratoView({
   externalFilterRequest = null,
   subscriptionsRadar,
   onGoToRecurringSettings,
+  onParsingStatementChange,
 }: ExtratoViewProps) {
   const { reducedMotion, tapScale } = useAppMotion();
   const [search, setSearch] = useState('');
@@ -922,6 +924,7 @@ export function ExtratoView({
             onClose={() => setIsImportModalOpen(false)}
             onAddIgnoredRule={onAddIgnoredRule}
             onConfirmImportBatch={onImportStatementBatch}
+            onParsingChange={onParsingStatementChange}
           />
         </Suspense>
       )}

@@ -16,7 +16,9 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { MaxAvatar } from './max/MaxAvatar';
+import { useMaxEnabled } from './max/maxBrain';
 import {
   NewExpenseInput,
   NewExtraIncomeInput,
@@ -57,6 +59,7 @@ interface ImportStatementModalProps {
   onClose: () => void;
   onAddIgnoredRule: (merchantKey: string) => void;
   onConfirmImportBatch: (payload: StatementImportBatchPayload) => void;
+  onParsingChange?: (isParsing: boolean) => void;
 }
 
 const CONFIDENCE_ORDER: Record<ConfidenceLevel, number> = {
@@ -77,7 +80,9 @@ export function ImportStatementModal({
   onClose,
   onAddIgnoredRule,
   onConfirmImportBatch,
+  onParsingChange,
 }: ImportStatementModalProps) {
+  const [maxEnabled] = useMaxEnabled();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
@@ -161,7 +166,17 @@ export function ImportStatementModal({
     setShowDiscardConfirm(false);
   };
 
+  useEffect(() => {
+    if (!isOpen) {
+      onParsingChange?.(false);
+    }
+    return () => {
+      onParsingChange?.(false);
+    };
+  }, [isOpen, onParsingChange]);
+
   const handleClose = () => {
+    onParsingChange?.(false);
     resetModalState();
     onClose();
   };
@@ -182,6 +197,7 @@ export function ImportStatementModal({
     if (!file) return;
 
     setIsLoading(true);
+    onParsingChange?.(true);
     setError('');
 
     try {
@@ -211,6 +227,7 @@ export function ImportStatementModal({
       );
     } finally {
       setIsLoading(false);
+      onParsingChange?.(false);
       e.target.value = '';
     }
   };
@@ -477,7 +494,11 @@ export function ImportStatementModal({
               >
                 {isLoading ? (
                   <>
-                    <Loader2 className="w-9 h-9 animate-spin text-accent-soft-ink" />
+                    {maxEnabled ? (
+                      <MaxAvatar mood="thinking" size="md" />
+                    ) : (
+                      <Loader2 className="w-9 h-9 animate-spin text-accent-soft-ink" />
+                    )}
                     <p className="text-sm font-bold text-ink">
                       Lendo extrato, conciliando contas pendentes e classificando gastos...
                     </p>

@@ -21,7 +21,7 @@ import {
   MonthlyRecapData,
   RecapBadgeId,
 } from '../../utils/monthlyRecap';
-import { playTap } from '../../utils/soundEngine';
+import { playMaxPodium, playTap } from '../../utils/soundEngine';
 import { CategoryIcon } from '../CategoryIcon';
 import { AnimatedCurrency } from '../motion/AnimatedCurrency';
 import { registerOpenModal } from '../motion/BottomSheetModal';
@@ -79,7 +79,10 @@ export function MaxMonthlyRecapModal({
   const handleFinish = useCallback(() => {
     if (recap) {
       markMonthlyRecapSeen(recap.monthKey);
-      if (recap.mood === 'celebrating') {
+      if (recap.raceGrade === 'P1 • Pódio') {
+        triggerCelebration(theme, { silent: true });
+        playMaxPodium();
+      } else if (recap.mood === 'celebrating') {
         triggerCelebration(theme);
       } else {
         playTap();
@@ -93,11 +96,16 @@ export function MaxMonthlyRecapModal({
   const goToSlide = useCallback(
     (nextIndex: number) => {
       if (nextIndex < 0 || nextIndex >= TOTAL_SLIDES || nextIndex === slide) return;
-      playTap();
+      if (nextIndex === 2 && recap?.raceGrade === 'P1 • Pódio') {
+        triggerCelebration(theme, { silent: true });
+        playMaxPodium();
+      } else {
+        playTap();
+      }
       setDirection(nextIndex > slide ? 1 : -1);
       setSlide(nextIndex);
     },
-    [slide]
+    [slide, recap, theme]
   );
 
   useEffect(() => {
@@ -433,12 +441,27 @@ export function MaxMonthlyRecapModal({
                         mood={privacyMode ? 'privacy' : recap.mood}
                         size="lg"
                       />
-                      <span
-                        className={`inline-flex items-center gap-1.5 text-xs font-extrabold px-3.5 py-1 rounded-full border ${gradeBadgeClass}`}
-                      >
-                        <Award className="w-3.5 h-3.5" />
-                        {recap.raceGrade}
-                      </span>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1.5 text-xs font-extrabold px-3.5 py-1 rounded-full border ${gradeBadgeClass}`}
+                        >
+                          <Award className="w-3.5 h-3.5" />
+                          {recap.raceGrade}
+                        </span>
+                        {recap.raceGrade === 'P1 • Pódio' && (
+                          <motion.button
+                            type="button"
+                            whileTap={tapScale}
+                            onClick={() => playMaxPodium()}
+                            aria-label="Reproduzir som de pódio do Max"
+                            title="Testar som de pódio"
+                            className="inline-flex items-center gap-1 text-xs font-extrabold px-2.5 py-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20 transition"
+                          >
+                            <span aria-hidden="true">🔊</span>
+                            <span>Ouvir</span>
+                          </motion.button>
+                        )}
+                      </div>
                       <h2 className="text-lg font-extrabold text-ink leading-snug">
                         Bandeirada Final de {recap.monthOnlyName}
                       </h2>

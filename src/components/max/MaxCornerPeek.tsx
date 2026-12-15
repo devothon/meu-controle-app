@@ -6,6 +6,7 @@ import { getTodayISO } from '../../utils/format';
 import { playTap } from '../../utils/soundEngine';
 import { useHasOpenModal } from '../motion/BottomSheetModal';
 import { SPRING_SNAPPY, useAppMotion } from '../motion/useAppMotion';
+import { MAX_MOOD_META } from './maxAnimations';
 import { MaxAvatar } from './MaxAvatar';
 import { MaxActionType, MaxBrainOutput, MaxMood } from './maxBrain';
 import { MAX_DAILY_GREET_KEY, MAX_INTRO_SEEN_KEY } from './MaxWelcomeIntro';
@@ -338,10 +339,16 @@ export function MaxCornerPeek({
             aria-label="Chamar Max"
           >
             <MaxAvatar mood={brain.mood} size="sm" />
-            {pendingCount > 0 && (
+            {(MAX_MOOD_META[brain.mood].dotClass || pendingCount > 0) && (
               <span
-                className="absolute top-1 left-1 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-card"
-                aria-label={`${pendingCount} contas a pagar`}
+                className={`absolute top-1 left-1 w-2.5 h-2.5 rounded-full ${
+                  MAX_MOOD_META[brain.mood].dotClass ?? 'bg-amber-500'
+                } ring-2 ring-card`}
+                aria-label={
+                  pendingCount > 0
+                    ? `${pendingCount} contas a pagar`
+                    : MAX_MOOD_META[brain.mood].badgeLabel
+                }
               />
             )}
           </motion.button>

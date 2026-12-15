@@ -19,7 +19,7 @@ import {
   SavingsGoal,
   useSavingsGoals,
 } from '../../utils/savingsGoals';
-import { playSuccess, playTap, playUndo } from '../../utils/soundEngine';
+import { playMaxPodium, playSuccess, playTap, playUndo } from '../../utils/soundEngine';
 import { CurrencyInput } from '../CurrencyInput';
 import { InfoTip } from '../InfoTip';
 import { AnimatedCurrency } from '../motion/AnimatedCurrency';
@@ -90,7 +90,8 @@ export function SavingsGoalsSection({
     if (existing) {
       const res = updateGoal(existing.id, payload);
       if (res.justCompleted) {
-        triggerCelebration(theme);
+        triggerCelebration(theme, { silent: true });
+        playMaxPodium();
         onGoalCelebrated?.();
         onNotify(`Parabéns! Você atingiu 100% da caixinha "${payload.name}"!`);
       } else {
@@ -102,7 +103,8 @@ export function SavingsGoalsSection({
 
     const res = addGoal(payload);
     if (res.justCompleted) {
-      triggerCelebration(theme);
+      triggerCelebration(theme, { silent: true });
+      playMaxPodium();
       onGoalCelebrated?.();
       onNotify(`Caixinha "${payload.name}" criada e já concluída!`);
     } else {
@@ -133,7 +135,8 @@ export function SavingsGoalsSection({
 
     if (quickAdjustState.mode === 'deposit') {
       if (res.justCompleted) {
-        triggerCelebration(theme);
+        triggerCelebration(theme, { silent: true });
+        playMaxPodium();
         onGoalCelebrated?.();
         onNotify(`Parabéns! Meta "${goal.name}" batida!`);
       } else {

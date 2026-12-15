@@ -3,6 +3,9 @@ import { CategoryKey } from '../../types';
 import { MonthForecastStatus } from '../../utils/financialInsights';
 import { formatCurrency } from '../../utils/format';
 import { playTap } from '../../utils/soundEngine';
+import { MaxMood } from './maxAnimations';
+
+export type { MaxMood } from './maxAnimations';
 
 const MAX_ENABLED_STORAGE_KEY = 'meu-controle-max-enabled';
 const MAX_ENABLED_EVENT = 'meu-controle-max-change';
@@ -63,8 +66,6 @@ export function useMaxEnabled(): [boolean, (enabled: boolean) => void] {
   return [enabled, update];
 }
 
-export type MaxMood = 'privacy' | 'celebrating' | 'pitstop' | 'calm' | 'hero';
-
 export type MaxActionType =
   | 'bills'
   | 'import'
@@ -90,9 +91,11 @@ export interface MaxBrainInput {
   disponivel: number;
   orcamentoDiario: number;
   isCurrentMonth: boolean;
+  isPastMonth?: boolean;
   contasPendentesCount: number;
   contasPendentesTotal: number;
   contasVencendoEmBreveCount: number;
+  overdueOrDueTodayCount?: number;
   paidExpensesCount: number;
   categorias: MaxCategorySnapshot[];
   metaInvestimento: number;
@@ -101,6 +104,7 @@ export interface MaxBrainInput {
   privacyMode: boolean;
   temEntradas: boolean;
   isCelebratingLive?: boolean;
+  isThinking?: boolean;
   nextDueSoonSubscription?: {
     description: string;
     daysUntilDue: number;
@@ -132,9 +136,11 @@ export function evaluateMaxBrain(input: MaxBrainInput): MaxBrainOutput {
     disponivel,
     orcamentoDiario,
     isCurrentMonth,
+    isPastMonth = false,
     contasPendentesCount,
     contasPendentesTotal,
     contasVencendoEmBreveCount,
+    overdueOrDueTodayCount = 0,
     paidExpensesCount,
     categorias,
     metaInvestimento,
@@ -143,6 +149,7 @@ export function evaluateMaxBrain(input: MaxBrainInput): MaxBrainOutput {
     privacyMode,
     temEntradas,
     isCelebratingLive = false,
+    isThinking = false,
     nextDueSoonSubscription = null,
     forecast = null,
   } = input;
@@ -204,12 +211,26 @@ export function evaluateMaxBrain(input: MaxBrainInput): MaxBrainOutput {
     };
   }
 
+  // 1.5 Estado pensando (carregando telemetria / leitura de extrato)
+  if (isThinking) {
+    return {
+      mood: 'thinking',
+      headline: 'Telemetria rodando... estou analisando os números da sua volta!',
+      action: { label: 'Importar extrato', actionType: 'import' },
+      racePoints,
+    };
+  }
+
   const goalReached = metaInvestimento > 0 && investidoNoMes >= metaInvestimento;
   const allBillsClearedWithSurplus =
     temEntradas && paidExpensesCount > 0 && contasPendentesCount === 0 && disponivel >= 0;
 
-  // 2. Celebração ao vivo ou conquista do mês (Meta batida / Contas zeradas)
-  if (isCelebratingLive || (goalReached && disponivel >= 0)) {
+  const overBudgetCategory = categorias
+    .filter((c) => c.limit > 0 && c.spent > c.limit)
+    .sort((a, b) => b.spent / b.limit - a.spent / a.limit)[0];
+
+  // 2. Celebração ao vivo ou conquista do mês (Meta batida sem estourar limites)
+  if (isCelebratingLive || (goalReached && disponivel >= 0 && !overBudgetCategory)) {
     return {
       mood: 'celebrating',
       headline: goalReached
@@ -230,27 +251,72 @@ export function evaluateMaxBrain(input: MaxBrainInput): MaxBrainOutput {
     };
   }
 
-  // 4. Pitstop: orçamento estourado
+  // 4. Frustrated (construtivo): orçamento ou teto de categoria > 100%, ou meta de mês fechado não atingida
   if (disponivel < 0) {
     return {
-      mood: 'pitstop',
-      headline: 'Pit stop estratégico: passamos do previsto. Bora ajustar a rota?',
+      mood: 'frustrated',
+      headline: 'Essa volta escapou da meta, mas já dá pra ajustar o setup.',
       action: { label: 'Ajustar limites', actionType: 'adjust' },
       racePoints,
     };
   }
 
-  // 5. Pitstop: contas vencendo em breve (citando assinatura/conta do Radar quando houver)
+  if (overBudgetCategory) {
+    const pct = Math.round((overBudgetCategory.spent / overBudgetCategory.limit) * 100);
+    return {
+      mood: 'frustrated',
+      headline: `Essa volta escapou da meta em ${overBudgetCategory.label} (${pct}%), mas já dá pra ajustar o setup.`,
+      action: { label: 'Ajustar limites', actionType: 'adjust' },
+      racePoints,
+    };
+  }
+
+  if (isPastMonth && metaInvestimento > 0 && investidoNoMes < metaInvestimento) {
+    return {
+      mood: 'frustrated',
+      headline:
+        'A meta de investimento escapou nessa volta fechada, mas já dá pra ajustar o setup do mês atual.',
+      action: { label: 'Ver investimentos', actionType: 'invest' },
+      racePoints,
+    };
+  }
+
+  // 5. Alert: conta/assinatura vencendo hoje ou em atraso
+  if (
+    nextDueSoonSubscription &&
+    (nextDueSoonSubscription.isOverdue || nextDueSoonSubscription.daysUntilDue <= 0)
+  ) {
+    const { description, isOverdue, daysUntilDue } = nextDueSoonSubscription;
+    return {
+      mood: 'alert',
+      headline:
+        isOverdue || daysUntilDue < 0
+          ? `Bandeira amarela: ${description} passou do vencimento — bora dar baixa no box?`
+          : `Atenção no rádio: ${description} vence hoje — vale quitar no box!`,
+      action: { label: 'Ver contas a pagar', actionType: 'bills' },
+      racePoints,
+    };
+  }
+
+  if (overdueOrDueTodayCount > 0) {
+    return {
+      mood: 'alert',
+      headline:
+        overdueOrDueTodayCount === 1
+          ? 'Atenção no rádio: você tem 1 conta vencendo hoje ou em atraso no box.'
+          : `Atenção no rádio: você tem ${overdueOrDueTodayCount} contas vencendo hoje ou em atraso no box.`,
+      action: { label: 'Ver contas a pagar', actionType: 'bills' },
+      racePoints,
+    };
+  }
+
+  // 6. Pitstop: contas vencendo em até 3 dias
   if (nextDueSoonSubscription) {
-    const { description, daysUntilDue, isOverdue } = nextDueSoonSubscription;
+    const { description, daysUntilDue } = nextDueSoonSubscription;
     const soonHeadline =
-      isOverdue || daysUntilDue < 0
-        ? `Passadinha no box: ${description} passou do vencimento. Bora dar baixa?`
-        : daysUntilDue === 0
-          ? `Passadinha no box: ${description} vence hoje!`
-          : daysUntilDue === 1
-            ? `Passadinha no box: ${description} vence amanhã (1 dia).`
-            : `Passadinha no box: ${description} vence em ${daysUntilDue} dias.`;
+      daysUntilDue === 1
+        ? `Passadinha no box: ${description} vence amanhã (1 dia).`
+        : `Passadinha no box: ${description} vence em ${daysUntilDue} dias.`;
     return {
       mood: 'pitstop',
       headline: soonHeadline,
@@ -271,9 +337,9 @@ export function evaluateMaxBrain(input: MaxBrainInput): MaxBrainOutput {
     };
   }
 
-  // 6. Pitstop: alguma categoria >= 80% do limite
+  // 7. Pitstop: alguma categoria entre 80% e 100% do limite
   const hotCategory = categorias
-    .filter((c) => c.limit > 0 && c.spent / c.limit >= 0.8)
+    .filter((c) => c.limit > 0 && c.spent / c.limit >= 0.8 && c.spent <= c.limit)
     .sort((a, b) => b.spent / b.limit - a.spent / a.limit)[0];
 
   if (hotCategory) {
@@ -286,7 +352,7 @@ export function evaluateMaxBrain(input: MaxBrainInput): MaxBrainOutput {
     };
   }
 
-  // 6b. Pitstop leve: ritmo diário projetando fechamento no vermelho
+  // 7b. Pitstop leve: ritmo diário projetando fechamento no vermelho
   if (
     isCurrentMonth &&
     forecast?.status === 'over_pace' &&
@@ -303,7 +369,7 @@ export function evaluateMaxBrain(input: MaxBrainInput): MaxBrainOutput {
     };
   }
 
-  // 7. Pitstop: contas pendentes no mês
+  // 8. Pitstop: contas pendentes no mês
   if (contasPendentesCount > 0) {
     return {
       mood: 'pitstop',
@@ -312,6 +378,17 @@ export function evaluateMaxBrain(input: MaxBrainInput): MaxBrainOutput {
           ? 'Passadinha no box: você tem 1 conta a pagar neste mês.'
           : `Passadinha no box: você tem ${contasPendentesCount} contas a pagar neste mês.`,
       action: { label: 'Ver contas a pagar', actionType: 'bills' },
+      racePoints,
+    };
+  }
+
+  // 8b. Focused: margem curta até o fim do mês
+  if (isCurrentMonth && forecast?.status === 'tight') {
+    return {
+      mood: 'focused',
+      headline:
+        'Foco no traçado! Você fecha o mês no azul, mas com margem curta — olho no ritmo diário.',
+      action: { label: 'Novo lançamento', actionType: 'new_expense' },
       racePoints,
     };
   }

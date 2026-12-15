@@ -26,6 +26,7 @@ import { MaxCornerPeek } from './components/max/MaxCornerPeek';
 import { MaxGuideModal } from './components/max/MaxGuideModal';
 import { MaxHeaderBadge } from './components/max/MaxHeaderBadge';
 import { MaxMonthlyRecapModal } from './components/max/MaxMonthlyRecapModal';
+import { MaxPodiumBanner } from './components/max/MaxPodiumBanner';
 import { MAX_INTRO_SEEN_KEY, MaxWelcomeIntro } from './components/max/MaxWelcomeIntro';
 import { MigrationPromptModal } from './components/MigrationPromptModal';
 import { PageTransition } from './components/motion/PageTransition';
@@ -170,6 +171,7 @@ export function App() {
   const [recapSeenTick, setRecapSeenTick] = useState(0);
   const hasCheckedIntroRef = useRef(false);
   const [isCelebratingLive, setIsCelebratingLive] = useState(false);
+  const [isParsingStatement, setIsParsingStatement] = useState(false);
   const celebrationTimerRef = useRef<number | null>(null);
   const [maxEnabled] = useMaxEnabled();
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
@@ -315,6 +317,7 @@ export function App() {
     let pendingTotal = 0;
     let pendingCount = 0;
     let dueSoonCount = 0;
+    let overdueOrDueTodayCount = 0;
     let paidCount = 0;
 
     // Janela de vencimento próximo: hoje até +3 dias
@@ -331,6 +334,9 @@ export function App() {
         pendingTotal += exp.amount;
         if (isCurrentMonth && exp.date <= soonIso) {
           dueSoonCount += 1;
+        }
+        if (isCurrentMonth && exp.date <= todayIso) {
+          overdueOrDueTodayCount += 1;
         }
       } else {
         paidCount += 1;
@@ -392,9 +398,11 @@ export function App() {
       disponivel,
       orcamentoDiario,
       isCurrentMonth,
+      isPastMonth,
       contasPendentesCount: pendingCount,
       contasPendentesTotal: pendingTotal,
       contasVencendoEmBreveCount: dueSoonCount,
+      overdueOrDueTodayCount,
       paidExpensesCount: paidCount,
       categorias: CATEGORIES.map((c) => ({
         key: c.key,
@@ -408,6 +416,7 @@ export function App() {
       privacyMode,
       temEntradas: totalEntradasMes > 0,
       isCelebratingLive,
+      isThinking: isParsingStatement,
       nextDueSoonSubscription: urgentSubscription
         ? {
             description: urgentSubscription.description,
@@ -439,6 +448,7 @@ export function App() {
     allExpenses,
     privacyMode,
     isCelebratingLive,
+    isParsingStatement,
   ]);
 
   const showNotification = (message: string, onUndo?: () => void) => {
@@ -1022,6 +1032,7 @@ export function App() {
                     externalFilterRequest={extratoFilterRequest}
                     subscriptionsRadar={subscriptionsRadar}
                     onGoToRecurringSettings={handleGoToRecurringSettings}
+                    onParsingStatementChange={setIsParsingStatement}
                   />
                 )}
 
@@ -1228,6 +1239,9 @@ export function App() {
         privacyMode={privacyMode}
         onClose={() => setActiveRecapModalData(null)}
       />
+
+      {/* Pílula visual de pódio do Max */}
+      <MaxPodiumBanner maxEnabled={maxEnabled} />
 
       {/* Toast com botão "Desfazer" */}
       <ActionToast toast={toast} onDismiss={() => setToast(null)} />

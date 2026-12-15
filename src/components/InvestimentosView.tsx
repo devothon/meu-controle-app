@@ -7,7 +7,7 @@ import { Investment, RatesData, ThemeKey } from '../types';
 import { triggerCelebration } from '../utils/celebration';
 import { formatCurrency, getTodayISO } from '../utils/format';
 import { calculateInvestmentYieldToDate } from '../utils/investmentMath';
-import { playSuccess, playTap } from '../utils/soundEngine';
+import { playMaxPodium, playSuccess, playTap } from '../utils/soundEngine';
 import { InfoTip } from './InfoTip';
 import { InvestmentModal } from './investments/InvestmentModal';
 import { InvestmentsListTab } from './investments/InvestmentsListTab';
@@ -112,8 +112,21 @@ export function InvestimentosView({
         ...existing,
         ...payload,
       });
-      playSuccess();
-      onNotify('Investimento atualizado!');
+      const prevInMonth = existing.date.slice(0, 7) === selectedMonth ? existing.amount : 0;
+      const nextInMonth = payload.date.slice(0, 7) === selectedMonth ? payload.amount : 0;
+      const crossedGoalOnEdit =
+        investmentGoal > 0 &&
+        monthSaved < investmentGoal &&
+        monthSaved - prevInMonth + nextInMonth >= investmentGoal;
+      if (crossedGoalOnEdit) {
+        triggerCelebration(theme, { silent: true });
+        playMaxPodium();
+        onGoalCelebrated?.();
+        onNotify('Parabéns! Você atingiu 100% da sua meta de investimento deste mês!');
+      } else {
+        playSuccess();
+        onNotify('Investimento atualizado!');
+      }
     } else {
       onAddInvestment(payload);
       const isSelectedMonth = payload.date.slice(0, 7) === selectedMonth;
@@ -123,7 +136,8 @@ export function InvestimentosView({
         monthSaved < investmentGoal &&
         monthSaved + payload.amount >= investmentGoal;
       if (crossedGoal) {
-        triggerCelebration(theme);
+        triggerCelebration(theme, { silent: true });
+        playMaxPodium();
         onGoalCelebrated?.();
         onNotify('Parabéns! Você atingiu 100% da sua meta de investimento deste mês!');
       } else {

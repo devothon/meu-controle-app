@@ -1,6 +1,7 @@
 import { motion } from 'framer-motion';
 import { playTap } from '../../utils/soundEngine';
 import { useAppMotion } from '../motion/useAppMotion';
+import { MAX_MOOD_META } from './maxAnimations';
 import { MaxAvatar } from './MaxAvatar';
 import { MaxMood } from './maxBrain';
 
@@ -18,6 +19,8 @@ export function MaxHeaderBadge({
   onClick,
 }: MaxHeaderBadgeProps) {
   const { tapScale } = useAppMotion();
+  const moodDotClass = MAX_MOOD_META[mood].dotClass;
+  const activeDotClass = moodDotClass ?? (pendingCount > 0 ? 'bg-amber-500' : null);
 
   if (compact) {
     return (
@@ -33,10 +36,12 @@ export function MaxHeaderBadge({
         aria-label="Abrir Central do Max"
       >
         <MaxAvatar mood={mood} size="sm" />
-        {pendingCount > 0 && (
+        {activeDotClass && (
           <span
-            className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-card"
-            aria-label={`${pendingCount} contas a pagar`}
+            className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ${activeDotClass} ring-2 ring-card`}
+            aria-label={
+              pendingCount > 0 ? `${pendingCount} contas a pagar` : MAX_MOOD_META[mood].badgeLabel
+            }
           />
         )}
       </motion.button>
@@ -56,10 +61,12 @@ export function MaxHeaderBadge({
     >
       <div className="relative shrink-0">
         <MaxAvatar mood={mood} size="sm" />
-        {pendingCount > 0 && (
+        {activeDotClass && (
           <span
-            className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-500 ring-2 ring-card"
-            aria-label={`${pendingCount} contas a pagar`}
+            className={`absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ${activeDotClass} ring-2 ring-card`}
+            aria-label={
+              pendingCount > 0 ? `${pendingCount} contas a pagar` : MAX_MOOD_META[mood].badgeLabel
+            }
           />
         )}
       </div>

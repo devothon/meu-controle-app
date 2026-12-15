@@ -51,9 +51,9 @@ export function MaxGuideModal({
 
   const guideMood: MaxMood = privacyMode
     ? 'privacy'
-    : brain.mood === 'celebrating'
-      ? 'celebrating'
-      : 'hero';
+    : brain.mood === 'calm' || brain.mood === 'hero'
+      ? 'hero'
+      : brain.mood;
 
   const shortcuts = [
     {
