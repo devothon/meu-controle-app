@@ -25,6 +25,7 @@ import {
 import { MaxCornerPeek } from './components/max/MaxCornerPeek';
 import { MaxGuideModal } from './components/max/MaxGuideModal';
 import { MaxHeaderBadge } from './components/max/MaxHeaderBadge';
+import { MaxMonthlyRecapModal } from './components/max/MaxMonthlyRecapModal';
 import { MAX_INTRO_SEEN_KEY, MaxWelcomeIntro } from './components/max/MaxWelcomeIntro';
 import { MigrationPromptModal } from './components/MigrationPromptModal';
 import { PageTransition } from './components/motion/PageTransition';
@@ -44,6 +45,18 @@ import {
   resolveEffectivePlanAmounts,
   summarizeMonthIncomes,
 } from './utils/budgetMath';
+import {
+  buildMonthForecast,
+  buildSubscriptionsRadar,
+  computeVariableSpendToDate,
+} from './utils/financialInsights';
+import {
+  buildMonthlyRecap,
+  isMonthlyRecapSeen,
+  MonthlyRecapData,
+  RECAP_SEEN_EVENT,
+  resolveTargetRecapMonth,
+} from './utils/monthlyRecap';
 import { triggerCelebration } from './utils/celebration';
 import {
   formatCurrency,
@@ -153,6 +166,8 @@ export function App() {
   } | null>(null);
   const [isMaxGuideOpen, setIsMaxGuideOpen] = useState(false);
   const [isMaxIntroOpen, setIsMaxIntroOpen] = useState(false);
+  const [activeRecapModalData, setActiveRecapModalData] = useState<MonthlyRecapData | null>(null);
+  const [recapSeenTick, setRecapSeenTick] = useState(0);
   const hasCheckedIntroRef = useRef(false);
   const [isCelebratingLive, setIsCelebratingLive] = useState(false);
   const celebrationTimerRef = useRef<number | null>(null);
@@ -178,7 +193,10 @@ export function App() {
   }, [monthExtraIncomes, currentPlan]);
 
   useEffect(() => {
+    const onRecapSeen = () => setRecapSeenTick((t) => t + 1);
+    window.addEventListener(RECAP_SEEN_EVENT, onRecapSeen);
     return () => {
+      window.removeEventListener(RECAP_SEEN_EVENT, onRecapSeen);
       if (celebrationTimerRef.current !== null) {
         window.clearTimeout(celebrationTimerRef.current);
       }
@@ -216,15 +234,78 @@ export function App() {
     }, 6500);
   };
 
+  // Retrospectiva Mensal do Max (mês-alvo para Central + mês anterior para atalho não visto)
+  const { activeRecap, unseenPrevMonthRecap } = useMemo(() => {
+    const currentMonthKey = getCurrentMonthKey();
+    const target = resolveTargetRecapMonth({
+      selectedMonth,
+      currentMonthKey,
+      allExpenses,
+      allExtraIncomes,
+      allInvestments,
+    });
+
+    const targetPlan = monthlyPlans[target.monthKey] ?? data.defaultPlan;
+    const targetRecap = buildMonthlyRecap({
+      monthKey: target.monthKey,
+      isPreview: target.isPreview,
+      allExpenses,
+      allExtraIncomes,
+      allInvestments,
+      planForMonth: targetPlan,
+    });
+
+    const prevClosedMonth = shiftMonth(currentMonthKey, -1);
+    const prevPlan = monthlyPlans[prevClosedMonth] ?? data.defaultPlan;
+    const prevRecap = buildMonthlyRecap({
+      monthKey: prevClosedMonth,
+      isPreview: false,
+      allExpenses,
+      allExtraIncomes,
+      allInvestments,
+      planForMonth: prevPlan,
+    });
+
+    let introSeen = false;
+    try {
+      introSeen = window.localStorage.getItem(MAX_INTRO_SEEN_KEY) === 'true';
+    } catch {
+      introSeen = false;
+    }
+
+    const showUnseenShortcut =
+      introSeen &&
+      !isMaxIntroOpen &&
+      prevRecap.hasData &&
+      !isMonthlyRecapSeen(prevRecap.monthKey);
+
+    return {
+      activeRecap: targetRecap,
+      unseenPrevMonthRecap: showUnseenShortcut ? prevRecap : null,
+    };
+    // recapSeenTick força reavaliação ao concluir a retrospectiva
+  }, [
+    selectedMonth,
+    allExpenses,
+    allExtraIncomes,
+    allInvestments,
+    monthlyPlans,
+    data.defaultPlan,
+    isMaxIntroOpen,
+    recapSeenTick,
+  ]);
+
   const pendingBillsCount = useMemo(
     () => monthExpenses.filter((e) => e.status === 'pendente').length,
     [monthExpenses]
   );
 
-  const maxBrain = useMemo(() => {
+  // Radar de Assinaturas e Projeção de Fim de Mês + Cérebro Contextual do Max
+  const { subscriptionsRadar, monthForecast, diasRestantesMes, maxBrain } = useMemo(() => {
     const todayIso = getTodayISO();
     const currentMonthKey = getCurrentMonthKey();
     const isCurrentMonth = selectedMonth === currentMonthKey;
+    const isPastMonth = selectedMonth < currentMonthKey;
 
     const incSummary = summarizeMonthIncomes(monthExtraIncomes, currentPlan.salary);
     const totalEntradasMes = incSummary.total;
@@ -265,6 +346,35 @@ export function App() {
     const daysRemainingIncludingToday = Math.max(1, daysInMonth - currentDay + 1);
     const orcamentoDiario = disponivel > 0 ? disponivel / daysRemainingIncludingToday : 0;
 
+    const diasDecorridos = isCurrentMonth ? currentDay : daysInMonth;
+    const diasRestantesAposHoje = isCurrentMonth ? Math.max(0, daysInMonth - currentDay) : 0;
+    const gastosVariaveisAteHoje = computeVariableSpendToDate(monthExpenses, todayIso);
+
+    const radar = buildSubscriptionsRadar(
+      recurringExpenses,
+      monthExpenses,
+      selectedMonth,
+      todayIso
+    );
+
+    const forecast = buildMonthForecast({
+      disponivel,
+      orcamentoDiario,
+      totalEntradas: totalEntradasMes,
+      gastosVariaveisAteHoje,
+      diasDecorridos,
+      diasRestantes: diasRestantesAposHoje,
+      isCurrentMonth,
+      isPastMonth,
+    });
+
+    const urgentSubscription = radar.items.find(
+      (item) =>
+        isCurrentMonth &&
+        (item.status === 'due_soon' ||
+          (item.status === 'overdue' && Boolean(item.pendingTransactionId)))
+    );
+
     const prevMonthKey = shiftMonth(selectedMonth, -1);
     const cutoffDay = isCurrentMonth ? currentDay : 31;
     let prevSum = 0;
@@ -278,7 +388,7 @@ export function App() {
     const comparativoPct =
       prevSum > 0 ? Math.round(((currSum - prevSum) / prevSum) * 100) : null;
 
-    return evaluateMaxBrain({
+    const brain = evaluateMaxBrain({
       disponivel,
       orcamentoDiario,
       isCurrentMonth,
@@ -298,13 +408,33 @@ export function App() {
       privacyMode,
       temEntradas: totalEntradasMes > 0,
       isCelebratingLive,
+      nextDueSoonSubscription: urgentSubscription
+        ? {
+            description: urgentSubscription.description,
+            daysUntilDue: urgentSubscription.daysUntilDue,
+            isOverdue: urgentSubscription.status === 'overdue',
+          }
+        : null,
+      forecast: {
+        status: forecast.status,
+        projectedEndBalance: forecast.projectedEndBalance,
+        suggestedDailyTrim: forecast.suggestedDailyTrim,
+      },
     });
+
+    return {
+      subscriptionsRadar: radar,
+      monthForecast: forecast,
+      diasRestantesMes: diasRestantesAposHoje,
+      maxBrain: brain,
+    };
   }, [
     selectedMonth,
     monthExtraIncomes,
     currentPlan.salary,
     monthInvestments,
     monthExpenses,
+    recurringExpenses,
     effectiveMonthPlan,
     allExpenses,
     privacyMode,
@@ -404,6 +534,13 @@ export function App() {
     } catch {
       // ignora indisponibilidade de storage
     }
+  };
+
+  const handleGoToRecurringSettings = () => {
+    setActiveTab('ajustes');
+    window.setTimeout(() => {
+      document.getElementById('recurring-section')?.scrollIntoView({ behavior: 'smooth' });
+    }, 280);
   };
 
   const handleOpenImportFromDashboard = () => {
@@ -797,6 +934,14 @@ export function App() {
                     onboardingDismissed={onboardingDismissed}
                     maxEnabled={maxEnabled}
                     maxBrain={maxBrain}
+                    monthForecast={monthForecast}
+                    diasRestantesMes={diasRestantesMes}
+                    unseenRecapMonthLabel={unseenPrevMonthRecap?.monthOnlyName ?? null}
+                    onOpenUnseenRecap={
+                      unseenPrevMonthRecap
+                        ? () => setActiveRecapModalData(unseenPrevMonthRecap)
+                        : undefined
+                    }
                     onMaxExecuteAction={handleMaxExecuteAction}
                     onOpenMaxGuide={() => setIsMaxGuideOpen(true)}
                     onDismissOnboarding={handleDismissOnboarding}
@@ -875,6 +1020,8 @@ export function App() {
                     onNotify={(msg) => showNotification(msg)}
                     openImportSignal={openImportSignal}
                     externalFilterRequest={extratoFilterRequest}
+                    subscriptionsRadar={subscriptionsRadar}
+                    onGoToRecurringSettings={handleGoToRecurringSettings}
                   />
                 )}
 
@@ -1068,6 +1215,18 @@ export function App() {
         onViewPendingBills={handleOpenPendingBillsFromMax}
         onGoToInvestments={() => handleTabChange('investimentos')}
         onGoToAjustes={() => handleTabChange('ajustes')}
+        recapMonthName={activeRecap.monthOnlyName}
+        recapIsPreview={activeRecap.isPreview}
+        onOpenRecap={() => setActiveRecapModalData(activeRecap)}
+      />
+
+      {/* Retrospectiva Mensal do Max (Stories / Wrapped) */}
+      <MaxMonthlyRecapModal
+        isOpen={Boolean(activeRecapModalData)}
+        recap={activeRecapModalData}
+        theme={theme}
+        privacyMode={privacyMode}
+        onClose={() => setActiveRecapModalData(null)}
       />
 
       {/* Toast com botão "Desfazer" */}

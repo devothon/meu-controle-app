@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CategoryKey } from '../../types';
+import { MonthForecastStatus } from '../../utils/financialInsights';
 import { formatCurrency } from '../../utils/format';
 import { playTap } from '../../utils/soundEngine';
 
@@ -100,6 +101,16 @@ export interface MaxBrainInput {
   privacyMode: boolean;
   temEntradas: boolean;
   isCelebratingLive?: boolean;
+  nextDueSoonSubscription?: {
+    description: string;
+    daysUntilDue: number;
+    isOverdue?: boolean;
+  } | null;
+  forecast?: {
+    status: MonthForecastStatus;
+    projectedEndBalance: number;
+    suggestedDailyTrim: number;
+  } | null;
 }
 
 export interface MaxBrainOutput {
@@ -132,6 +143,8 @@ export function evaluateMaxBrain(input: MaxBrainInput): MaxBrainOutput {
     privacyMode,
     temEntradas,
     isCelebratingLive = false,
+    nextDueSoonSubscription = null,
+    forecast = null,
   } = input;
 
   // Resumo da Corrida do Mês (3 bullets sempre respeitando privacyMode)
@@ -227,7 +240,25 @@ export function evaluateMaxBrain(input: MaxBrainInput): MaxBrainOutput {
     };
   }
 
-  // 5. Pitstop: contas vencendo em breve
+  // 5. Pitstop: contas vencendo em breve (citando assinatura/conta do Radar quando houver)
+  if (nextDueSoonSubscription) {
+    const { description, daysUntilDue, isOverdue } = nextDueSoonSubscription;
+    const soonHeadline =
+      isOverdue || daysUntilDue < 0
+        ? `Passadinha no box: ${description} passou do vencimento. Bora dar baixa?`
+        : daysUntilDue === 0
+          ? `Passadinha no box: ${description} vence hoje!`
+          : daysUntilDue === 1
+            ? `Passadinha no box: ${description} vence amanhã (1 dia).`
+            : `Passadinha no box: ${description} vence em ${daysUntilDue} dias.`;
+    return {
+      mood: 'pitstop',
+      headline: soonHeadline,
+      action: { label: 'Ver contas a pagar', actionType: 'bills' },
+      racePoints,
+    };
+  }
+
   if (contasVencendoEmBreveCount > 0) {
     return {
       mood: 'pitstop',
@@ -251,6 +282,23 @@ export function evaluateMaxBrain(input: MaxBrainInput): MaxBrainOutput {
       mood: 'pitstop',
       headline: `Olho na curva: ${hotCategory.label} chegou em ${pct}%. Dá para segurar o pé até o fim do mês.`,
       action: { label: 'Revisar limites', actionType: 'adjust' },
+      racePoints,
+    };
+  }
+
+  // 6b. Pitstop leve: ritmo diário projetando fechamento no vermelho
+  if (
+    isCurrentMonth &&
+    forecast?.status === 'over_pace' &&
+    forecast.suggestedDailyTrim > 0
+  ) {
+    return {
+      mood: 'pitstop',
+      headline: `Ajuste fino na pista: segurar ${formatCurrency(
+        forecast.suggestedDailyTrim,
+        privacyMode
+      )}/dia nos gastos livres ajuda a fechar o mês no azul.`,
+      action: { label: 'Novo lançamento', actionType: 'new_expense' },
       racePoints,
     };
   }
@@ -295,6 +343,18 @@ export function evaluateMaxBrain(input: MaxBrainInput): MaxBrainOutput {
       headline: `Volta rápida! Você gastou ${Math.abs(
         comparativoMesAnteriorPct
       )}% a menos que até este dia no mês passado.`,
+      action: { label: 'Simular investimento', actionType: 'invest' },
+      racePoints,
+    };
+  }
+
+  if (isCurrentMonth && forecast?.status === 'on_track' && forecast.projectedEndBalance > 0) {
+    return {
+      mood: 'calm',
+      headline: `Ritmo de campeão! Mantendo essa média, você fecha o mês com +${formatCurrency(
+        forecast.projectedEndBalance,
+        privacyMode
+      )} livres.`,
       action: { label: 'Simular investimento', actionType: 'invest' },
       racePoints,
     };

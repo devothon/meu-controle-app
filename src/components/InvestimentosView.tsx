@@ -13,6 +13,7 @@ import { InvestmentModal } from './investments/InvestmentModal';
 import { InvestmentsListTab } from './investments/InvestmentsListTab';
 import { InvestmentsOverviewTab } from './investments/InvestmentsOverviewTab';
 import { RatesHeaderBar } from './investments/RatesHeaderBar';
+import { SavingsGoalsSection } from './investments/SavingsGoalsSection';
 import { MonthSelector } from './MonthSelector';
 import { AnimatedCurrency } from './motion/AnimatedCurrency';
 import { GpuProgressBar } from './motion/MotionCard';
@@ -233,30 +234,40 @@ export function InvestimentosView({
 
       {/* Estado Vazio Orientativo quando ainda não há aportes */}
       {allInvestments.length === 0 ? (
-        <section className="bg-card rounded-3xl p-8 border border-line shadow-sm text-center">
-          <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center mx-auto mb-3">
-            <PiggyBank className="w-7 h-7" />
-          </div>
-          <h2 className="text-base sm:text-lg font-extrabold text-ink">
-            Você ainda não registrou nenhum investimento
-          </h2>
-          <p className="text-xs sm:text-sm text-ink-muted mt-1.5 mb-5 max-w-md mx-auto">
-            Anote sua caixinha, CDB ou poupança e o aplicativo calcula o rendimento do CDI
-            automaticamente para você acompanhar quanto já ganhou.
-          </p>
-          <motion.button
-            type="button"
-            whileTap={tapScale}
-            onClick={() => {
-              playTap();
-              openNewModal();
-            }}
-            className="inline-flex items-center gap-2 bg-accent hover:bg-accent-hover text-accent-fg text-sm font-bold px-5 py-3 rounded-2xl shadow-sm transition"
-          >
-            <Plus className="w-4 h-4" />
-            Registrar primeiro aporte
-          </motion.button>
-        </section>
+        <div className="space-y-4">
+          <section className="bg-card rounded-3xl p-8 border border-line shadow-sm text-center">
+            <div className="w-14 h-14 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center mx-auto mb-3">
+              <PiggyBank className="w-7 h-7" />
+            </div>
+            <h2 className="text-base sm:text-lg font-extrabold text-ink">
+              Você ainda não registrou nenhum investimento
+            </h2>
+            <p className="text-xs sm:text-sm text-ink-muted mt-1.5 mb-5 max-w-md mx-auto">
+              Anote sua caixinha, CDB ou poupança e o aplicativo calcula o rendimento do CDI
+              automaticamente para você acompanhar quanto já ganhou.
+            </p>
+            <motion.button
+              type="button"
+              whileTap={tapScale}
+              onClick={() => {
+                playTap();
+                openNewModal();
+              }}
+              className="inline-flex items-center gap-2 bg-accent hover:bg-accent-hover text-accent-fg text-sm font-bold px-5 py-3 rounded-2xl shadow-sm transition"
+            >
+              <Plus className="w-4 h-4" />
+              Registrar primeiro aporte
+            </motion.button>
+          </section>
+
+          <SavingsGoalsSection
+            theme={theme}
+            privacyMode={privacyMode}
+            fallbackMonthlyPace={investmentGoal}
+            onGoalCelebrated={onGoalCelebrated}
+            onNotify={onNotify}
+          />
+        </div>
       ) : (
         <>
           {/* Segmented Control com Pílula Deslizante: Visão Geral | Meus Aportes */}
@@ -319,6 +330,13 @@ export function InvestimentosView({
                 isRefreshingRates={isRefreshingRates}
                 onRefreshRates={onRefreshRates}
                 onSetManualRates={onSetManualRates}
+                onNotify={onNotify}
+              />
+              <SavingsGoalsSection
+                theme={theme}
+                privacyMode={privacyMode}
+                fallbackMonthlyPace={investmentGoal}
+                onGoalCelebrated={onGoalCelebrated}
                 onNotify={onNotify}
               />
               <InvestmentsOverviewTab

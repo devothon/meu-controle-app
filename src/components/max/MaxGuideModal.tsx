@@ -1,7 +1,9 @@
 import { motion } from 'framer-motion';
 import {
+  ArrowRight,
   Clock,
   FileUp,
+  Flag,
   PlusCircle,
   SlidersHorizontal,
   TrendingUp,
@@ -25,6 +27,9 @@ interface MaxGuideModalProps {
   onViewPendingBills: () => void;
   onGoToInvestments: () => void;
   onGoToAjustes: () => void;
+  recapMonthName?: string | null;
+  recapIsPreview?: boolean;
+  onOpenRecap?: () => void;
 }
 
 export function MaxGuideModal({
@@ -37,6 +42,9 @@ export function MaxGuideModal({
   onViewPendingBills,
   onGoToInvestments,
   onGoToAjustes,
+  recapMonthName = null,
+  recapIsPreview = false,
+  onOpenRecap,
 }: MaxGuideModalProps) {
   const { reducedMotion, tapScale } = useAppMotion();
   const [soundEnabled, setSoundEnabled] = useSoundEnabled();
@@ -154,6 +162,37 @@ export function MaxGuideModal({
           ))}
         </div>
       </div>
+
+      {/* Botão / Card de Retrospectiva Mensal do Max */}
+      {recapMonthName && onOpenRecap && (
+        <motion.button
+          type="button"
+          whileTap={tapScale}
+          onClick={() => {
+            playTap();
+            onClose();
+            onOpenRecap();
+          }}
+          className="w-full flex items-center justify-between gap-3 rounded-2xl bg-accent-soft border border-line px-4 py-3 text-left hover:opacity-90 transition"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-accent text-accent-fg flex items-center justify-center shrink-0">
+              <Flag className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-extrabold text-ink leading-snug">
+                Retrospectiva de {recapMonthName} 🏁
+              </p>
+              <p className="text-[11px] font-medium text-ink-secondary leading-snug">
+                {recapIsPreview
+                  ? 'Veja a prévia do seu mês em 3 cartões'
+                  : 'Veja sua nota da corrida e conquistas em 3 cartões'}
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="w-4 h-4 text-accent-soft-ink shrink-0" />
+        </motion.button>
+      )}
 
       {/* Atalhos Rápidos do Max */}
       <div className="space-y-2">

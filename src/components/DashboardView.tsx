@@ -35,8 +35,10 @@ import { CategoryProgressSection } from './dashboard/CategoryProgressSection';
 import { DashboardChartsSection } from './dashboard/DashboardChartsSection';
 import { HeroBalanceCard } from './dashboard/HeroBalanceCard';
 import { OnboardingCard } from './dashboard/OnboardingCard';
+import { MonthForecastCard } from './MonthForecastCard';
 import { MaxActionType, MaxBrainOutput } from './max/maxBrain';
 import { MaxCompanionCard } from './max/MaxCompanionCard';
+import { MonthForecastResult } from '../utils/financialInsights';
 import { MonthSelector } from './MonthSelector';
 import { AnimatedCurrency } from './motion/AnimatedCurrency';
 import { StaggerGroup, StaggerItem } from './motion/MotionCard';
@@ -63,6 +65,10 @@ interface DashboardViewProps {
   onboardingDismissed: boolean;
   maxEnabled: boolean;
   maxBrain: MaxBrainOutput;
+  monthForecast: MonthForecastResult;
+  diasRestantesMes: number;
+  unseenRecapMonthLabel?: string | null;
+  onOpenUnseenRecap?: () => void;
   onMaxExecuteAction: (actionType: MaxActionType) => void;
   onOpenMaxGuide: () => void;
   onDismissOnboarding: () => void;
@@ -94,6 +100,10 @@ export function DashboardView({
   onboardingDismissed,
   maxEnabled,
   maxBrain,
+  monthForecast,
+  diasRestantesMes,
+  unseenRecapMonthLabel = null,
+  onOpenUnseenRecap,
   onMaxExecuteAction,
   onOpenMaxGuide,
   onDismissOnboarding,
@@ -282,8 +292,10 @@ export function DashboardView({
         <StaggerItem>
           <MaxCompanionCard
             brain={maxBrain}
+            unseenRecapMonthLabel={unseenRecapMonthLabel}
             onExecuteAction={onMaxExecuteAction}
             onOpenGuide={onOpenMaxGuide}
+            onOpenRecap={onOpenUnseenRecap}
           />
         </StaggerItem>
       )}
@@ -449,6 +461,18 @@ export function DashboardView({
           </motion.button>
         </section>
       </StaggerItem>
+
+      {/* Projeção de Fim de Mês */}
+      {monthForecast.status !== 'insufficient_data' && (
+        <StaggerItem>
+          <MonthForecastCard
+            forecast={monthForecast}
+            disponivel={available}
+            diasRestantes={diasRestantesMes}
+            privacyMode={privacyMode}
+          />
+        </StaggerItem>
+      )}
 
       {/* Barras Semafóricas por Categoria */}
       <StaggerItem>

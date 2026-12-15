@@ -27,7 +27,8 @@ import {
   ExtraIncome,
   RecurringExpense,
 } from '../types';
-import { formatCurrency, formatDayHeader, getTodayISO } from '../utils/format';
+import { formatCurrency, formatDayHeader, getCurrentMonthKey, getTodayISO } from '../utils/format';
+import { SubscriptionsRadarResult } from '../utils/financialInsights';
 import { playTap } from '../utils/soundEngine';
 import { CategoryIcon, PaymentIcon } from './CategoryIcon';
 import { InfoTip } from './InfoTip';
@@ -35,6 +36,7 @@ import { MonthSelector } from './MonthSelector';
 import { AnimatedCurrency } from './motion/AnimatedCurrency';
 import { SPRING_SNAPPY, useAppMotion } from './motion/useAppMotion';
 import { QuickSettleModal, QuickSettleTarget } from './QuickSettleModal';
+import { SubscriptionsRadarCard } from './SubscriptionsRadarCard';
 
 const AttachmentViewerModal = lazy(() => import('./AttachmentViewerModal'));
 const ImportStatementModal = lazy(() => import('./ImportStatementModal'));
@@ -77,6 +79,8 @@ interface ExtratoViewProps {
   onNotify?: (msg: string) => void;
   openImportSignal?: number;
   externalFilterRequest?: { token: number; filter: TimelineFilter } | null;
+  subscriptionsRadar: SubscriptionsRadarResult;
+  onGoToRecurringSettings: () => void;
 }
 
 export function ExtratoView({
@@ -107,6 +111,8 @@ export function ExtratoView({
   onNotify,
   openImportSignal = 0,
   externalFilterRequest = null,
+  subscriptionsRadar,
+  onGoToRecurringSettings,
 }: ExtratoViewProps) {
   const { reducedMotion, tapScale } = useAppMotion();
   const [search, setSearch] = useState('');
@@ -490,6 +496,22 @@ export function ExtratoView({
           </div>
         )}
       </div>
+
+      {/* Radar de Assinaturas e Contas Fixas (recolhível) */}
+      <SubscriptionsRadarCard
+        radar={subscriptionsRadar}
+        isCurrentMonth={selectedMonth === getCurrentMonthKey()}
+        privacyMode={privacyMode}
+        onPayPending={(pendingTxId) => {
+          const targetExp = expenses.find(
+            (e) => e.id === pendingTxId && e.status === 'pendente'
+          );
+          if (targetExp) {
+            setQuickSettleTarget({ kind: 'expense', item: targetExp });
+          }
+        }}
+        onGoToRecurringSettings={onGoToRecurringSettings}
+      />
 
       {/* Linha do Tempo Unificada por Dia */}
       {groupedByDate.length === 0 ? (

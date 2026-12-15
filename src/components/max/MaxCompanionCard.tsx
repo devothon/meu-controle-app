@@ -7,14 +7,18 @@ import { MaxActionType, MaxBrainOutput } from './maxBrain';
 
 interface MaxCompanionCardProps {
   brain: MaxBrainOutput;
+  unseenRecapMonthLabel?: string | null;
   onExecuteAction: (actionType: MaxActionType) => void;
   onOpenGuide: () => void;
+  onOpenRecap?: () => void;
 }
 
 export function MaxCompanionCard({
   brain,
+  unseenRecapMonthLabel = null,
   onExecuteAction,
   onOpenGuide,
+  onOpenRecap,
 }: MaxCompanionCardProps) {
   const { tapScale } = useAppMotion();
 
@@ -71,6 +75,20 @@ export function MaxCompanionCard({
           >
             Resumo do mês
           </motion.button>
+
+          {unseenRecapMonthLabel && onOpenRecap && (
+            <motion.button
+              type="button"
+              whileTap={tapScale}
+              onClick={() => {
+                playTap();
+                onOpenRecap();
+              }}
+              className="inline-flex items-center gap-1.5 bg-accent-soft hover:opacity-90 border border-line text-accent-soft-ink text-xs font-extrabold px-3 py-2 rounded-xl transition"
+            >
+              Ver retrospectiva de {unseenRecapMonthLabel} 🏁
+            </motion.button>
+          )}
         </div>
       </div>
     </section>
