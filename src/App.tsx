@@ -59,6 +59,7 @@ import {
   resolveTargetRecapMonth,
 } from './utils/monthlyRecap';
 import { triggerCelebration } from './utils/celebration';
+import { useMaxBrain } from './utils/smartMerchantClassifier';
 import { useWatchlist } from './utils/watchlist';
 import {
   formatCurrency,
@@ -177,6 +178,7 @@ export function App() {
   const celebrationTimerRef = useRef<number | null>(null);
   const [maxEnabled] = useMaxEnabled();
   const { items: watchlistItems } = useWatchlist();
+  const { memory: maxBrainMemory } = useMaxBrain();
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('meu-controle-onboarding-dismissed') === '1';
@@ -268,6 +270,7 @@ export function App() {
       allInvestments,
       planForMonth: targetPlan,
       watchlistItems,
+      brainMemory: maxBrainMemory,
     });
 
     const prevClosedMonth = shiftMonth(currentMonthKey, -1);
@@ -280,6 +283,7 @@ export function App() {
       allInvestments,
       planForMonth: prevPlan,
       watchlistItems,
+      brainMemory: maxBrainMemory,
     });
 
     let introSeen = false;
@@ -310,6 +314,7 @@ export function App() {
     isMaxIntroOpen,
     recapSeenTick,
     watchlistItems,
+    maxBrainMemory,
   ]);
 
   const pendingBillsCount = useMemo(
@@ -980,7 +985,7 @@ export function App() {
                     onGoToAjustes={() => handleTabChange('ajustes')}
                     onGoToExtratoIncomes={() => handleTabChange('extrato')}
                     onGoToInvestments={() => handleTabChange('investimentos')}
-                    onNotify={(msg) => showNotification(msg)}
+                    onNotify={showNotification}
                   />
                 )}
 

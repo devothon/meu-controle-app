@@ -11,7 +11,13 @@ import {
 } from './format';
 import { MaxMood } from '../components/max/maxBrain';
 import {
+  loadMaxBrainMemory,
+  MaxBrainMemory,
+} from './smartMerchantClassifier';
+import {
+  analyzeMonthlySpendingIntelligence,
   evaluateWatchlist,
+  WatchlistIconKey,
   WatchlistItem,
   WatchlistStatus,
 } from './watchlist';
@@ -51,6 +57,18 @@ export type RecapBadgeId =
   | 'volta_rapida'
   | 'viloes_controle'
   | 'firme_no_box';
+
+export interface RecapTopHabit {
+  id: string;
+  label: string;
+  shortLabel: string;
+  emoji: string;
+  icon: WatchlistIconKey;
+  totalSpent: number;
+  count: number;
+  avgTicket: number;
+  sharePercent: number;
+}
 
 export interface RecapWatchlistHighlight {
   label: string;
@@ -113,6 +131,8 @@ export interface MonthlyRecapData {
   maiorCategoria: MonthlyRecapCategoryHighlight | null;
   categoriaDestaque: MonthlyRecapControlledCategory | null;
   comparativoMesAnterior: number | null;
+  topHabits: RecapTopHabit[];
+  maxSpendingNarrative: string | null;
   watchlistHighlight: RecapWatchlistHighlight | null;
   busiestWeekday: RecapWeekdayHighlight | null;
   zeroSpendStreak: number;
@@ -212,6 +232,7 @@ export interface BuildMonthlyRecapInput {
   allInvestments: Investment[];
   planForMonth: MonthPlan;
   watchlistItems?: WatchlistItem[];
+  brainMemory?: MaxBrainMemory;
   todayIso?: string;
 }
 
@@ -234,6 +255,7 @@ export function buildMonthlyRecap(input: BuildMonthlyRecapInput): MonthlyRecapDa
     allInvestments,
     planForMonth,
     watchlistItems = [],
+    brainMemory = loadMaxBrainMemory(),
     todayIso = getTodayISO(),
   } = input;
 
@@ -333,17 +355,43 @@ export function buildMonthlyRecap(input: BuildMonthlyRecapInput): MonthlyRecapDa
 
   // Comparativo com o mês imediatamente anterior ao mês analisado
   const prevToTarget = shiftMonth(monthKey, -1);
-  const prevMonthSpent = allExpenses
-    .filter((e) => !e.deletedAt && e.date.slice(0, 7) === prevToTarget)
-    .reduce((acc, e) => acc + e.amount, 0);
+  const prevMonthExpenses = allExpenses.filter(
+    (e) => !e.deletedAt && e.date.slice(0, 7) === prevToTarget
+  );
+  const prevMonthSpent = prevMonthExpenses.reduce((acc, e) => acc + e.amount, 0);
 
   const comparativoMesAnterior =
     prevMonthSpent > 0 && totalGastos > 0
       ? Math.round(((totalGastos - prevMonthSpent) / prevMonthSpent) * 100)
       : null;
 
+  // Telemetria inteligente de hábitos & Pódio (Top 3)
+  const spendingIntelligence = analyzeMonthlySpendingIntelligence(
+    monthExpenses,
+    prevMonthExpenses,
+    watchlistItems,
+    brainMemory
+  );
+  const topHabits: RecapTopHabit[] = spendingIntelligence.rankedHabits.slice(0, 3).map((h) => ({
+    id: h.id,
+    label: h.label,
+    shortLabel: h.shortLabel,
+    emoji: h.emoji,
+    icon: h.icon,
+    totalSpent: h.totalSpent,
+    count: h.count,
+    avgTicket: h.avgTicket,
+    sharePercent: h.sharePercent,
+  }));
+  const maxSpendingNarrative = spendingIntelligence.maxNarrative || null;
+
   // Telemetria 1: Destaque da Watchlist ou estabelecimento/hábito mais repetido
-  const evaluatedWatchlist = evaluateWatchlist(watchlistItems, monthExpenses);
+  const evaluatedWatchlist = evaluateWatchlist(
+    watchlistItems,
+    monthExpenses,
+    prevMonthExpenses,
+    brainMemory
+  );
   let watchlistHighlight: RecapWatchlistHighlight | null = null;
   if (evaluatedWatchlist.length > 0) {
     const statusWeight = (s: WatchlistStatus) =>
@@ -579,6 +627,8 @@ export function buildMonthlyRecap(input: BuildMonthlyRecapInput): MonthlyRecapDa
     maiorCategoria,
     categoriaDestaque,
     comparativoMesAnterior,
+    topHabits,
+    maxSpendingNarrative,
     watchlistHighlight,
     busiestWeekday,
     zeroSpendStreak,

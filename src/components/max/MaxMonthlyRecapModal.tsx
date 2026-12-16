@@ -9,6 +9,7 @@ import {
   Gauge,
   ShieldCheck,
   Snowflake,
+  Sparkles,
   Target,
   TrendingDown,
   TrendingUp,
@@ -32,6 +33,7 @@ import { registerOpenModal } from '../motion/BottomSheetModal';
 import { GpuProgressBar } from '../motion/MotionCard';
 import { EASE_OUT_FAST, useAppMotion } from '../motion/useAppMotion';
 import { MaxAvatar } from './MaxAvatar';
+import { WatchlistIcon } from './WatchlistModal';
 
 interface MaxMonthlyRecapModalProps {
   isOpen: boolean;
@@ -451,11 +453,48 @@ export function MaxMonthlyRecapModal({
                         Telemetria e Vilões
                       </span>
                       <h2 className="text-lg font-extrabold text-ink leading-snug">
-                        Raio-X dos seus hábitos em {recap.monthOnlyName}
+                        Com o que você mais gastou em {recap.monthOnlyName}
                       </h2>
                     </div>
 
-                    {recap.watchlistHighlight && (
+                    {/* Fala resumida do Max (protegida no Modo Privacidade) */}
+                    {recap.topHabits.length > 0 ? (
+                      <div className="rounded-2xl bg-accent-soft/60 border border-line p-3.5 space-y-1.5">
+                        <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-accent-soft-ink">
+                          <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                          <span>Análise do Max</span>
+                        </div>
+                        <p className="text-xs font-medium text-ink leading-relaxed">
+                          Seu maior gasto foi{' '}
+                          <strong className="font-extrabold">
+                            {recap.topHabits[0].emoji} {recap.topHabits[0].label}
+                          </strong>{' '}
+                          (
+                          <strong className="font-extrabold tabular-nums">
+                            <AnimatedCurrency
+                              value={recap.topHabits[0].totalSpent}
+                              privacyMode={privacyMode}
+                            />
+                          </strong>{' '}
+                          em {recap.topHabits[0].count}x)
+                          {recap.topHabits.length >= 3 ? (
+                            <>
+                              , seguido por{' '}
+                              <strong className="font-bold">{recap.topHabits[1].shortLabel}</strong>{' '}
+                              e{' '}
+                              <strong className="font-bold">{recap.topHabits[2].shortLabel}</strong>.
+                            </>
+                          ) : recap.topHabits.length === 2 ? (
+                            <>
+                              , seguido por{' '}
+                              <strong className="font-bold">{recap.topHabits[1].shortLabel}</strong>.
+                            </>
+                          ) : (
+                            '.'
+                          )}
+                        </p>
+                      </div>
+                    ) : recap.watchlistHighlight ? (
                       <div className="rounded-2xl bg-elevated border border-line-subtle p-3.5 flex items-center justify-between gap-3">
                         <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           <div
@@ -496,6 +535,43 @@ export function MaxMonthlyRecapModal({
                               {recap.watchlistHighlight.percentOfLimit ?? 0}% do teto
                             </span>
                           )}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {/* Pódio de Hábitos (Top 3) */}
+                    {recap.topHabits.length > 0 && (
+                      <div className="space-y-2">
+                        <span className="block text-[11px] font-extrabold uppercase tracking-wider text-ink-muted">
+                          Pódio de Hábitos (Top {recap.topHabits.length})
+                        </span>
+                        <div className="space-y-2">
+                          {recap.topHabits.map((habit, index) => (
+                            <div
+                              key={habit.id}
+                              className="rounded-2xl bg-elevated border border-line-subtle px-3.5 py-2.5 flex items-center justify-between gap-2.5"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                <div className="w-8 h-8 rounded-xl bg-accent-soft text-accent-soft-ink flex items-center justify-center shrink-0">
+                                  <WatchlistIcon icon={habit.icon} className="w-4 h-4" />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs font-extrabold text-ink leading-snug break-words">
+                                    {index + 1}º {habit.emoji} {habit.shortLabel}
+                                  </p>
+                                  <p className="text-[11px] font-semibold text-ink-muted tabular-nums">
+                                    {habit.count}x no mês • {habit.sharePercent}% dos gastos
+                                  </p>
+                                </div>
+                              </div>
+                              <span className="text-xs sm:text-sm font-extrabold text-ink tabular-nums whitespace-nowrap shrink-0">
+                                <AnimatedCurrency
+                                  value={habit.totalSpent}
+                                  privacyMode={privacyMode}
+                                />
+                              </span>
+                            </div>
+                          ))}
                         </div>
                       </div>
                     )}

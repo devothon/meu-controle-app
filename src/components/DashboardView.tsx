@@ -80,7 +80,7 @@ interface DashboardViewProps {
   onGoToAjustes: () => void;
   onGoToExtratoIncomes: () => void;
   onGoToInvestments: () => void;
-  onNotify?: (msg: string) => void;
+  onNotify?: (msg: string, onUndo?: () => void) => void;
 }
 
 export function DashboardView({
@@ -177,6 +177,11 @@ export function DashboardView({
   const spendableBudget = Math.max(totalEntradasMes - reservadoInvestimento, 0);
   const available = totalEntradasMes - reservadoInvestimento - totalSpent;
   const extraInvestedAboveGoal = Math.max(0, investedInMonth - metaInvestimentoReais);
+
+  const prevMonthExpenses = useMemo(() => {
+    const prevKey = shiftMonth(selectedMonth, -1);
+    return allExpenses.filter((e) => !e.deletedAt && e.date.slice(0, 7) === prevKey);
+  }, [allExpenses, selectedMonth]);
 
   // Comparativo silencioso até o mesmo dia do mês anterior
   const { prevMonthSameDaySpent, currentMonthComparisonSpent } = useMemo(() => {
@@ -488,10 +493,11 @@ export function DashboardView({
         />
       </StaggerItem>
 
-      {/* Radar de Vilões do Max (Watchlist local) */}
+      {/* Radar de Vilões do Max (Watchlist + Inteligência local) */}
       <StaggerItem>
         <MaxWatchlistCard
           expensesOfMonth={expenses}
+          prevMonthExpenses={prevMonthExpenses}
           privacyMode={privacyMode}
           maxEnabled={maxEnabled}
           onNotify={onNotify}
