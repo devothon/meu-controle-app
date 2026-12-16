@@ -59,6 +59,7 @@ import {
   resolveTargetRecapMonth,
 } from './utils/monthlyRecap';
 import { triggerCelebration } from './utils/celebration';
+import { useWatchlist } from './utils/watchlist';
 import {
   formatCurrency,
   getCurrentMonthKey,
@@ -175,6 +176,7 @@ export function App() {
   const [isFabCompact, setIsFabCompact] = useState(false);
   const celebrationTimerRef = useRef<number | null>(null);
   const [maxEnabled] = useMaxEnabled();
+  const { items: watchlistItems } = useWatchlist();
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('meu-controle-onboarding-dismissed') === '1';
@@ -265,6 +267,7 @@ export function App() {
       allExtraIncomes,
       allInvestments,
       planForMonth: targetPlan,
+      watchlistItems,
     });
 
     const prevClosedMonth = shiftMonth(currentMonthKey, -1);
@@ -276,6 +279,7 @@ export function App() {
       allExtraIncomes,
       allInvestments,
       planForMonth: prevPlan,
+      watchlistItems,
     });
 
     let introSeen = false;
@@ -305,6 +309,7 @@ export function App() {
     data.defaultPlan,
     isMaxIntroOpen,
     recapSeenTick,
+    watchlistItems,
   ]);
 
   const pendingBillsCount = useMemo(
@@ -975,6 +980,7 @@ export function App() {
                     onGoToAjustes={() => handleTabChange('ajustes')}
                     onGoToExtratoIncomes={() => handleTabChange('extrato')}
                     onGoToInvestments={() => handleTabChange('investimentos')}
+                    onNotify={(msg) => showNotification(msg)}
                   />
                 )}
 

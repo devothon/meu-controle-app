@@ -5,7 +5,11 @@ import {
   Award,
   CheckCircle2,
   Flag,
+  Flame,
+  Gauge,
   ShieldCheck,
+  Snowflake,
+  Target,
   TrendingDown,
   TrendingUp,
   Trophy,
@@ -37,7 +41,7 @@ interface MaxMonthlyRecapModalProps {
   onClose: () => void;
 }
 
-const TOTAL_SLIDES = 3;
+const TOTAL_SLIDES = 4;
 
 function renderBadgeIcon(id: RecapBadgeId) {
   switch (id) {
@@ -47,6 +51,10 @@ function renderBadgeIcon(id: RecapBadgeId) {
       return <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />;
     case 'saldo_azul':
       return <ShieldCheck className="w-4 h-4 text-accent-soft-ink shrink-0" />;
+    case 'viloes_controle':
+      return <Target className="w-4 h-4 text-emerald-500 shrink-0" />;
+    case 'firme_no_box':
+      return <Snowflake className="w-4 h-4 text-sky-400 shrink-0" />;
     case 'volta_rapida':
     default:
       return <Zap className="w-4 h-4 text-sky-500 shrink-0" />;
@@ -96,7 +104,7 @@ export function MaxMonthlyRecapModal({
   const goToSlide = useCallback(
     (nextIndex: number) => {
       if (nextIndex < 0 || nextIndex >= TOTAL_SLIDES || nextIndex === slide) return;
-      if (nextIndex === 2 && recap?.raceGrade === 'P1 • Pódio') {
+      if (nextIndex === TOTAL_SLIDES - 1 && recap?.raceGrade === 'P1 • Pódio') {
         triggerCelebration(theme, { silent: true });
         playMaxPodium();
       } else {
@@ -180,10 +188,10 @@ export function MaxMonthlyRecapModal({
           onClick={(e) => e.stopPropagation()}
           className="w-full max-w-[390px] bg-card border border-line rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
         >
-          {/* Topo do Story: 3 barras de progresso clicáveis + título do mês + fechar (>=44px) */}
+          {/* Topo do Story: 4 barras de progresso clicáveis + título do mês + fechar (>=44px) */}
           <div className="px-4 pt-4 pb-2.5 space-y-2.5 border-b border-line-subtle shrink-0">
-            <div className="grid grid-cols-3 gap-1.5" role="tablist" aria-label="Cartões da retrospectiva">
-              {[0, 1, 2].map((idx) => {
+            <div className="grid grid-cols-4 gap-1.5" role="tablist" aria-label="Cartões da retrospectiva">
+              {[0, 1, 2, 3].map((idx) => {
                 const active = idx === slide;
                 const filled = idx <= slide;
                 return (
@@ -435,6 +443,110 @@ export function MaxMonthlyRecapModal({
                 )}
 
                 {slide === 2 && (
+                  <div className="space-y-4">
+                    <div className="flex flex-col items-center text-center space-y-1">
+                      <MaxAvatar mood={privacyMode ? 'privacy' : 'hero'} size="lg" />
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-ink-muted">
+                        <Gauge className="w-3.5 h-3.5 text-accent-soft-ink" />
+                        Telemetria e Vilões
+                      </span>
+                      <h2 className="text-lg font-extrabold text-ink leading-snug">
+                        Raio-X dos seus hábitos em {recap.monthOnlyName}
+                      </h2>
+                    </div>
+
+                    {recap.watchlistHighlight && (
+                      <div className="rounded-2xl bg-elevated border border-line-subtle p-3.5 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          <div
+                            className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                              recap.watchlistHighlight.status === 'exceeded'
+                                ? 'bg-rose-500/15 text-rose-500'
+                                : recap.watchlistHighlight.status === 'warning'
+                                  ? 'bg-amber-500/15 text-amber-500'
+                                  : 'bg-accent-soft text-accent-soft-ink'
+                            }`}
+                          >
+                            <Flame className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <span className="text-[11px] font-bold text-ink-muted block">
+                              {recap.watchlistHighlight.isAutoDetected
+                                ? 'Hábito mais repetido'
+                                : 'Vilão do mês (Radar)'}
+                            </span>
+                            <span className="text-sm font-extrabold text-ink leading-snug block break-words">
+                              {recap.watchlistHighlight.label}
+                            </span>
+                            <span className="text-[11px] font-semibold text-ink-secondary tabular-nums">
+                              {recap.watchlistHighlight.count}x no mês
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="text-right tabular-nums shrink-0">
+                          <span className="text-sm font-extrabold text-ink block whitespace-nowrap">
+                            <AnimatedCurrency
+                              value={recap.watchlistHighlight.totalSpent}
+                              privacyMode={privacyMode}
+                            />
+                          </span>
+                          {recap.watchlistHighlight.monthlyLimit && (
+                            <span className="text-[11px] font-bold text-ink-muted">
+                              {recap.watchlistHighlight.percentOfLimit ?? 0}% do teto
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-2 gap-2.5 text-left">
+                      <div className="rounded-2xl bg-elevated border border-line-subtle p-3.5">
+                        <span className="text-[11px] font-bold text-ink-muted block">
+                          Pé no Acelerador
+                        </span>
+                        <span className="text-sm font-extrabold text-ink block mt-0.5 leading-snug">
+                          {recap.busiestWeekday
+                            ? `${recap.busiestWeekday.label} • ${recap.busiestWeekday.percent}%`
+                            : 'Sem gastos'}
+                        </span>
+                        <span className="text-[11px] text-ink-muted block mt-0.5">
+                          Dia mais caro da semana
+                        </span>
+                      </div>
+
+                      <div className="rounded-2xl bg-elevated border border-line-subtle p-3.5">
+                        <span className="text-[11px] font-bold text-ink-muted block">
+                          Dias no Box
+                        </span>
+                        <span className="text-sm font-extrabold text-emerald-500 block mt-0.5 tabular-nums leading-snug">
+                          {recap.zeroSpendStreak}{' '}
+                          {recap.zeroSpendStreak === 1 ? 'dia' : 'dias'}
+                        </span>
+                        <span className="text-[11px] text-ink-muted block mt-0.5">
+                          Seguidos sem gastar
+                        </span>
+                      </div>
+                    </div>
+
+                    {recap.biggestExpense && (
+                      <div className="rounded-2xl bg-subtle border border-line px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs tabular-nums">
+                        <span className="text-ink-muted font-semibold min-w-0 truncate">
+                          Pico de velocidade:{' '}
+                          <strong className="text-ink">{recap.biggestExpense.description}</strong>
+                        </span>
+                        <strong className="text-ink font-extrabold shrink-0 whitespace-nowrap">
+                          <AnimatedCurrency
+                            value={recap.biggestExpense.amount}
+                            privacyMode={privacyMode}
+                          />
+                        </strong>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {slide === 3 && (
                   <div className="space-y-4 text-center">
                     <div className="flex flex-col items-center space-y-2">
                       <MaxAvatar

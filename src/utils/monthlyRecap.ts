@@ -1,8 +1,20 @@
 import { CATEGORIES, CATEGORY_MAP } from '../data/initialData';
+import { extractMerchantKey, normalizeDescription } from '../services/categorizer';
 import { CategoryKey, Expense, ExtraIncome, Investment, MonthPlan } from '../types';
 import { resolveEffectivePlanAmounts, summarizeMonthIncomes } from './budgetMath';
-import { formatMonthLabel, shiftMonth } from './format';
+import {
+  formatMonthLabel,
+  getCurrentMonthKey,
+  getDaysInMonth,
+  getTodayISO,
+  shiftMonth,
+} from './format';
 import { MaxMood } from '../components/max/maxBrain';
+import {
+  evaluateWatchlist,
+  WatchlistItem,
+  WatchlistStatus,
+} from './watchlist';
 
 export const RECAP_SEEN_PREFIX = 'meu-controle-recap-seen-';
 export const RECAP_SEEN_EVENT = 'meu-controle-recap-seen';
@@ -32,7 +44,34 @@ export function markMonthlyRecapSeen(monthKey: string): void {
 
 export type RecapRaceGrade = 'P1 • Pódio' | 'Volta Rápida' | 'Ritmo Firme' | 'Pit Stop';
 
-export type RecapBadgeId = 'podio_cdi' | 'box_em_dia' | 'saldo_azul' | 'volta_rapida';
+export type RecapBadgeId =
+  | 'podio_cdi'
+  | 'box_em_dia'
+  | 'saldo_azul'
+  | 'volta_rapida'
+  | 'viloes_controle'
+  | 'firme_no_box';
+
+export interface RecapWatchlistHighlight {
+  label: string;
+  totalSpent: number;
+  count: number;
+  status: WatchlistStatus;
+  monthlyLimit: number | null;
+  percentOfLimit: number | null;
+  isAutoDetected: boolean;
+}
+
+export interface RecapWeekdayHighlight {
+  label: string;
+  percent: number;
+  total: number;
+}
+
+export interface RecapBiggestExpense {
+  description: string;
+  amount: number;
+}
 
 export interface RecapBadge {
   id: RecapBadgeId;
@@ -74,6 +113,10 @@ export interface MonthlyRecapData {
   maiorCategoria: MonthlyRecapCategoryHighlight | null;
   categoriaDestaque: MonthlyRecapControlledCategory | null;
   comparativoMesAnterior: number | null;
+  watchlistHighlight: RecapWatchlistHighlight | null;
+  busiestWeekday: RecapWeekdayHighlight | null;
+  zeroSpendStreak: number;
+  biggestExpense: RecapBiggestExpense | null;
   raceGrade: RecapRaceGrade;
   mood: MaxMood;
   verdictMessage: string;
@@ -168,7 +211,19 @@ export interface BuildMonthlyRecapInput {
   allExtraIncomes: ExtraIncome[];
   allInvestments: Investment[];
   planForMonth: MonthPlan;
+  watchlistItems?: WatchlistItem[];
+  todayIso?: string;
 }
+
+const WEEKDAY_NAMES_PT = [
+  'Domingo',
+  'Segunda',
+  'Terça',
+  'Quarta',
+  'Quinta',
+  'Sexta',
+  'Sábado',
+];
 
 export function buildMonthlyRecap(input: BuildMonthlyRecapInput): MonthlyRecapData {
   const {
@@ -178,6 +233,8 @@ export function buildMonthlyRecap(input: BuildMonthlyRecapInput): MonthlyRecapDa
     allExtraIncomes,
     allInvestments,
     planForMonth,
+    watchlistItems = [],
+    todayIso = getTodayISO(),
   } = input;
 
   const { full: monthLabel, monthOnly: monthOnlyName } = formatMonthWithDe(monthKey);
@@ -285,6 +342,137 @@ export function buildMonthlyRecap(input: BuildMonthlyRecapInput): MonthlyRecapDa
       ? Math.round(((totalGastos - prevMonthSpent) / prevMonthSpent) * 100)
       : null;
 
+  // Telemetria 1: Destaque da Watchlist ou estabelecimento/hábito mais repetido
+  const evaluatedWatchlist = evaluateWatchlist(watchlistItems, monthExpenses);
+  let watchlistHighlight: RecapWatchlistHighlight | null = null;
+  if (evaluatedWatchlist.length > 0) {
+    const statusWeight = (s: WatchlistStatus) =>
+      s === 'exceeded' ? 3 : s === 'warning' ? 2 : 1;
+    const withSpend = [...evaluatedWatchlist]
+      .filter((e) => e.count > 0)
+      .sort((a, b) => {
+        const sw = statusWeight(b.status) - statusWeight(a.status);
+        if (sw !== 0) return sw;
+        if (b.totalSpent !== a.totalSpent) return b.totalSpent - a.totalSpent;
+        return b.count - a.count;
+      });
+    const picked = withSpend[0] ?? evaluatedWatchlist[0];
+    watchlistHighlight = {
+      label: picked.item.label,
+      totalSpent: picked.totalSpent,
+      count: picked.count,
+      status: picked.status,
+      monthlyLimit: picked.item.monthlyLimit,
+      percentOfLimit: picked.percentOfLimit,
+      isAutoDetected: false,
+    };
+  } else if (monthExpenses.length > 0) {
+    const grouped = new Map<string, { label: string; count: number; totalSpent: number }>();
+    for (const exp of monthExpenses) {
+      const key = extractMerchantKey(exp.description) || normalizeDescription(exp.description) || exp.description.trim();
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.count += 1;
+        existing.totalSpent += exp.amount;
+      } else {
+        grouped.set(key, {
+          label: exp.description.trim() || key,
+          count: 1,
+          totalSpent: exp.amount,
+        });
+      }
+    }
+    const topHabit = Array.from(grouped.values()).sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count;
+      return b.totalSpent - a.totalSpent;
+    })[0];
+    if (topHabit) {
+      watchlistHighlight = {
+        label: topHabit.label,
+        totalSpent: Math.round(topHabit.totalSpent * 100) / 100,
+        count: topHabit.count,
+        status: 'ok',
+        monthlyLimit: null,
+        percentOfLimit: null,
+        isAutoDetected: true,
+      };
+    }
+  }
+
+  // Telemetria 2: Dia da semana com maior volume de gastos (calendário local)
+  let busiestWeekday: RecapWeekdayHighlight | null = null;
+  if (totalGastos > 0) {
+    const weekdayTotals = [0, 0, 0, 0, 0, 0, 0];
+    for (const exp of monthExpenses) {
+      const [y, m, d] = exp.date.split('-').map(Number);
+      if (!y || !m || !d) continue;
+      const dayIdx = new Date(y, m - 1, d).getDay();
+      weekdayTotals[dayIdx] += exp.amount;
+    }
+    let bestIdx = 0;
+    for (let idx = 1; idx < 7; idx++) {
+      if (weekdayTotals[idx] > weekdayTotals[bestIdx]) {
+        bestIdx = idx;
+      }
+    }
+    if (weekdayTotals[bestIdx] > 0) {
+      busiestWeekday = {
+        label: WEEKDAY_NAMES_PT[bestIdx],
+        percent: Math.round((weekdayTotals[bestIdx] / totalGastos) * 100),
+        total: Math.round(weekdayTotals[bestIdx] * 100) / 100,
+      };
+    }
+  }
+
+  // Telemetria 3: Maior sequência de dias seguidos sem nenhum gasto variável
+  let zeroSpendStreak = 0;
+  if (hasData) {
+    const daysInTargetMonth = getDaysInMonth(monthKey);
+    const currentMonthKey = getCurrentMonthKey();
+    const todayDay = Number(todayIso.slice(8, 10)) || daysInTargetMonth;
+    const maxDay =
+      monthKey < currentMonthKey
+        ? daysInTargetMonth
+        : monthKey === currentMonthKey
+          ? Math.min(daysInTargetMonth, todayDay)
+          : 0;
+
+    if (maxDay > 0) {
+      const activeSpendDays = new Set<number>();
+      for (const exp of monthExpenses) {
+        if (exp.category === 'fixas' || exp.recurringId || exp.installmentGroupId) {
+          continue;
+        }
+        const dayNum = Number(exp.date.slice(8, 10));
+        if (dayNum >= 1 && dayNum <= maxDay) {
+          activeSpendDays.add(dayNum);
+        }
+      }
+      let currentRun = 0;
+      for (let day = 1; day <= maxDay; day++) {
+        if (activeSpendDays.has(day)) {
+          currentRun = 0;
+        } else {
+          currentRun += 1;
+          if (currentRun > zeroSpendStreak) {
+            zeroSpendStreak = currentRun;
+          }
+        }
+      }
+    }
+  }
+
+  // Telemetria 4: Maior lançamento individual do mês
+  let biggestExpense: RecapBiggestExpense | null = null;
+  for (const exp of monthExpenses) {
+    if (!biggestExpense || exp.amount > biggestExpense.amount) {
+      biggestExpense = {
+        description: exp.description,
+        amount: exp.amount,
+      };
+    }
+  }
+
   // Classificação da Corrida (sempre motivadora, nunca punitiva)
   let raceGrade: RecapRaceGrade;
   let mood: MaxMood;
@@ -349,6 +537,30 @@ export function buildMonthlyRecap(input: BuildMonthlyRecapInput): MonthlyRecapDa
     });
   }
 
+  const watchlistWithLimits = evaluatedWatchlist.filter(
+    (e) => e.item.monthlyLimit && e.item.monthlyLimit > 0
+  );
+  if (
+    hasData &&
+    watchlistWithLimits.length > 0 &&
+    watchlistWithLimits.every((e) => e.status !== 'exceeded')
+  ) {
+    unlocked.push({
+      id: 'viloes_controle',
+      emoji: '🎯',
+      label: 'Vilões sob Controle',
+      description: 'Nenhum hábito monitorado ultrapassou o teto do mês',
+    });
+  }
+  if (hasData && zeroSpendStreak >= 3) {
+    unlocked.push({
+      id: 'firme_no_box',
+      emoji: '🧊',
+      label: 'Firme no Box',
+      description: `${zeroSpendStreak} dias seguidos sem nenhum gasto variável`,
+    });
+  }
+
   return {
     monthKey,
     monthLabel,
@@ -367,9 +579,13 @@ export function buildMonthlyRecap(input: BuildMonthlyRecapInput): MonthlyRecapDa
     maiorCategoria,
     categoriaDestaque,
     comparativoMesAnterior,
+    watchlistHighlight,
+    busiestWeekday,
+    zeroSpendStreak,
+    biggestExpense,
     raceGrade,
     mood,
     verdictMessage,
-    badges: unlocked.slice(0, 3),
+    badges: unlocked.slice(0, 4),
   };
 }

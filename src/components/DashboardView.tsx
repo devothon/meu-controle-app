@@ -38,6 +38,7 @@ import { OnboardingCard } from './dashboard/OnboardingCard';
 import { MonthForecastCard } from './MonthForecastCard';
 import { MaxActionType, MaxBrainOutput } from './max/maxBrain';
 import { MaxCompanionCard } from './max/MaxCompanionCard';
+import { MaxWatchlistCard } from './max/MaxWatchlistCard';
 import { MonthForecastResult } from '../utils/financialInsights';
 import { MonthSelector } from './MonthSelector';
 import { AnimatedCurrency } from './motion/AnimatedCurrency';
@@ -79,6 +80,7 @@ interface DashboardViewProps {
   onGoToAjustes: () => void;
   onGoToExtratoIncomes: () => void;
   onGoToInvestments: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 export function DashboardView({
@@ -114,6 +116,7 @@ export function DashboardView({
   onGoToAjustes,
   onGoToExtratoIncomes,
   onGoToInvestments,
+  onNotify,
 }: DashboardViewProps) {
   const { tapScale } = useAppMotion();
   const themeMeta = THEME_MAP[theme];
@@ -482,6 +485,16 @@ export function DashboardView({
           rawPlan={plan}
           isDark={isDark}
           privacyMode={privacyMode}
+        />
+      </StaggerItem>
+
+      {/* Radar de Vilões do Max (Watchlist local) */}
+      <StaggerItem>
+        <MaxWatchlistCard
+          expensesOfMonth={expenses}
+          privacyMode={privacyMode}
+          maxEnabled={maxEnabled}
+          onNotify={onNotify}
         />
       </StaggerItem>
 
